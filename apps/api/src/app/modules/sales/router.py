@@ -9,7 +9,7 @@ import contextlib
 from datetime import date
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,11 +18,12 @@ from app.core.database import get_session
 from app.core.dependencies import Principal, require_roles
 from app.core.errors import NotFoundError, UnauthenticatedError
 from app.modules.catalog.models import Dish, DishPriceVersion
-from app.modules.sales import floor, orders, payments, reservations
+from app.modules.sales import einvoice, floor, orders, payments, reservations
 from app.modules.sales.gateways import sepay
 from app.modules.sales.models import Invoice, KitchenTicket, Order, OrderLine, Reservation
 from app.modules.sales.schemas import (
     AddLinesIn,
+    EInvoiceIssueIn,
     HoldCreate,
     HoldOut,
     HoldReleaseIn,
@@ -963,3 +964,52 @@ async def reprint_invoice_ep(
     invoice = await payments.reprint_invoice(session, order_id)
     await session.commit()
     return await _invoice_payload(session, order_id, invoice)
+
+
+# Electronic invoice (handoff 2026-11-28). Cashier or manager, paid orders only.
+@router.get("/orders/{order_id}/e-invoice")
+async def get_e_invoice(
+    order_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: Principal = Depends(require_roles(Role.MANAGER, Role.CASHIER)),
+):
+    """Status plus the frozen content the popup shows; opening it sends nothing."""
+    return await einvoice.view(session, order_id)
+
+
+@router.post("/orders/{order_id}/e-invoice")
+async def issue_e_invoice(
+    order_id: int,
+    payload: EInvoiceIssueIn,
+    session: AsyncSession = Depends(get_session),
+    user: Principal = Depends(require_roles(Role.MANAGER, Role.CASHIER)),
+):
+    """Xác nhận phát hành, and Thử lại after a failure: one root invoice per order."""
+    buyer = payload.NguoiMua.model_dump() if payload.NguoiMua else None
+    return await einvoice.issue(session, order_id, buyer, actor_id=user.user_id)
+
+
+@router.post("/orders/{order_id}/e-invoice/check")
+async def check_e_invoice(
+    order_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: Principal = Depends(require_roles(Role.MANAGER, Role.CASHIER)),
+):
+    return await einvoice.check(session, order_id)
+
+
+@router.get("/orders/{order_id}/e-invoice/pdf")
+async def get_e_invoice_pdf(
+    order_id: int,
+    session: AsyncSession = Depends(get_session),
+    user: Principal = Depends(require_roles(Role.MANAGER, Role.CASHIER)),
+):
+    filename, content = await einvoice.pdf(session, order_id)
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="{filename}"',
+            "Cache-Control": "private, no-store",
+        },
+    )
