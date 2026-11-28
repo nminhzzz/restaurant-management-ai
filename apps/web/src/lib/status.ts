@@ -28,6 +28,12 @@ const TONES: Record<string, StatusTone> = {
   "Đã xác nhận": "success",
   "Chờ duyệt": "warning",
   "Đã từ chối": "danger",
+  // Electronic invoice (handoff 2026-11-28).
+  "Chưa phát hành": "muted",
+  "Chờ phát hành": "primary",
+  "Đã phát hành": "success",
+  "Phát hành lỗi": "danger",
+  "Chưa rõ kết quả": "warning",
 };
 
 export function statusTone(status: string | null | undefined): StatusTone {

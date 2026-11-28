@@ -9,9 +9,14 @@ import { apiFetch } from "@/lib/api-client";
 import { formatVnd } from "@/lib/format";
 import { useResource } from "@/lib/use-resource";
 
-import { InvoicePreview } from "./payment-panel";
+import { EInvoicePanel } from "./e-invoice";
 
-type Invoice = Parameters<typeof InvoicePreview>[0]["invoice"];
+type Invoice = {
+  SoHoaDon: string;
+  MaOrderHienThi?: string | null;
+  PhuongThucThanhToan?: string | null;
+  TongTien: number;
+};
 
 export function DoneStep({
   orderId,
@@ -27,16 +32,6 @@ export function DoneStep({
     [orderId],
   );
   const invoice = useResource(fetcher);
-
-  async function reprint() {
-    // Reprint uses the frozen invoice content; the server only counts the copy.
-    await apiFetch(`/sales/orders/${orderId}/invoice/reprint`, {
-      method: "POST",
-      body: {},
-    });
-    window.print();
-    invoice.reload();
-  }
 
   if (invoice.status === "loading") return <LoadingState rows={3} />;
   if (invoice.status === "error")
@@ -77,9 +72,9 @@ export function DoneStep({
           </>
         )}
       </dl>
-      <div className="w-full text-left">
-        <InvoicePreview invoice={data} onReprint={reprint} />
-      </div>
+      {/* Handoff 2026-11-28: the guest's document is the electronic invoice; the
+          internal invoice is no longer printed from here. */}
+      <EInvoicePanel orderId={orderId} autoOpen />
       <Button size="pos" onClick={onFinish}>
         Về sơ đồ bàn
       </Button>

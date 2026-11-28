@@ -110,3 +110,17 @@ class HoldOut(BaseModel):
     MaCongThuc: int | None = None
     # Handoff 2026-11-28: fresh counts of the dishes this change affected.
     SoSuatMon: list[DishPortionOut] = []
+
+
+class EInvoiceBuyerIn(BaseModel):
+    """Optional buyer; all empty means a retail guest (validated in `einvoice.clean_buyer`)."""
+
+    HoTen: str | None = Field(default=None, max_length=100)
+    TenDonVi: str | None = Field(default=None, max_length=200)
+    MaSoThue: str | None = Field(default=None, max_length=20)
+    DiaChi: str | None = Field(default=None, max_length=300)
+    Email: str | None = Field(default=None, max_length=100)
+
+
+class EInvoiceIssueIn(BaseModel):
+    NguoiMua: EInvoiceBuyerIn | None = None

@@ -1,5 +1,6 @@
 """Application settings, loaded from the environment (see `.env.example`)."""
 
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -111,6 +112,19 @@ class Settings(BaseSettings):
     dish_portions_refresh_interval_seconds: int = Field(default=15, ge=0)
     dish_portions_full_refresh_seconds: int = Field(default=300, ge=1)
 
+    # Electronic invoices (handoff 2026-11-28). Only the sandbox simulator exists until the
+    # team picks a provider; a real connector plugs in behind `einvoice_provider`.
+    einvoice_provider: Literal["simulator"] = "simulator"
+    einvoice_environment: Literal["sandbox", "production"] = "sandbox"
+    # Menu prices include VAT; the invoice splits each line at this rate (percent).
+    einvoice_vat_rate: Decimal = Field(default=Decimal("8"), ge=0, le=100)
+    einvoice_seller_tax_code: str = "0100000000"
+    einvoice_template: str = "1"
+    einvoice_series: str = "C26TSB"
+    einvoice_timeout_seconds: float = Field(default=10, gt=0)
+    # Simulator only: "ok", "error" (provider refuses) or "timeout" (accepted, reply lost).
+    einvoice_simulator_mode: Literal["ok", "error", "timeout"] = "ok"
+
     # NFR-05 requires one read-only account per role, each granted SELECT on that
     # role's view only — never a single account shared by all three roles.
     ai_readonly_url_manager: str = ""
@@ -154,3 +168,6 @@ def validate_runtime_settings(settings: Settings) -> None:
             "SEPAY_BANK_ACCOUNT, SEPAY_BANK_CODE and SEPAY_WEBHOOK_API_KEY must be set "
             "when PAYMENT_GATEWAY=sepay"
         )
+    if settings.einvoice_provider == "simulator" and settings.einvoice_environment != "sandbox":
+        # A simulated invoice is not a legal document; never label it as a live one.
+        raise RuntimeError("EINVOICE_ENVIRONMENT=production needs a real EINVOICE_PROVIDER")

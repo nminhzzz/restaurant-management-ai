@@ -62,3 +62,21 @@ export async function apiFetch<T>(
 
   return payload as T;
 }
+
+/** A binary response (an issued invoice PDF) behind the same auth and error handling. */
+export async function apiFetchBlob(path: string): Promise<Blob> {
+  const response = await fetch(`${env.apiBaseUrl}${env.apiPrefix}${path}`, {
+    headers: { ...authHeaders() },
+  });
+  if (!response.ok) {
+    const payload = (await response
+      .json()
+      .catch(() => null)) as ApiErrorBody | null;
+    throw new ApiError(
+      response.status,
+      payload?.error?.code ?? "UNKNOWN",
+      payload?.error?.message ?? "Yêu cầu không thực hiện được.",
+    );
+  }
+  return response.blob();
+}

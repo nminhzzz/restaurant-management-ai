@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -298,6 +299,56 @@ class Invoice(Base):
         # Report Bảng 30: SoHoaDon must not repeat.
         Index("uq_HOA_DON_SoHoaDon", "SoHoaDon", unique=True),
     )
+
+
+class ElectronicInvoice(Base):
+    """One root e-invoice request per paid invoice (handoff 2026-11-28).
+
+    `HOA_DON` keeps the frozen sale; this row tracks its issue at the provider. The fixed
+    `MaThamChieu` lets a lost reply be looked up instead of issuing a second invoice.
+    """
+
+    __tablename__ = "HOA_DON_DIEN_TU"
+    id: Mapped[int] = mapped_column(
+        "MaHoaDonDienTu", BigInteger, primary_key=True, autoincrement=True
+    )
+    invoice_id: Mapped[int] = mapped_column(
+        "MaHoaDon",
+        BigInteger,
+        ForeignKey("HOA_DON.MaHoaDon", ondelete="RESTRICT", onupdate="RESTRICT"),
+        nullable=False,
+        unique=True,
+    )
+    reference: Mapped[str] = mapped_column("MaThamChieu", String(64), nullable=False, unique=True)
+    provider: Mapped[str] = mapped_column("NhaCungCap", String(30), nullable=False)
+    environment: Mapped[str] = mapped_column("MoiTruong", String(20), nullable=False)
+    status: Mapped[str] = mapped_column("TrangThai", String(30), nullable=False)
+    # What was sent: frozen lines, tax split, seller and buyer. Never written to logs.
+    request: Mapped[dict[str, Any]] = mapped_column("DuLieuGui", JSON, nullable=False)
+    provider_transaction_id: Mapped[str | None] = mapped_column("MaGiaoDichNCC", String(100))
+    template: Mapped[str | None] = mapped_column("MauSo", String(20))
+    series: Mapped[str | None] = mapped_column("KyHieu", String(20))
+    number: Mapped[str | None] = mapped_column("SoHoaDonDienTu", String(20))
+    issued_at: Mapped[datetime | None] = mapped_column("ThoiDiemPhatHanh", DateTime3)
+    lookup_code: Mapped[str | None] = mapped_column("MaTraCuu", String(100))
+    error: Mapped[str | None] = mapped_column("LoiPhatHanh", String(500))
+    # The provider's PDF, kept so a reprint shows exactly what was issued.
+    pdf: Mapped[bytes | None] = mapped_column(
+        "NoiDungPdf", LargeBinary().with_variant(mysql.MEDIUMBLOB(), "mysql")
+    )
+    attempts: Mapped[int] = mapped_column("SoLanGui", Integer, nullable=False, default=0)
+    issued_by: Mapped[int | None] = mapped_column(
+        "NguoiPhatHanh",
+        BigInteger,
+        ForeignKey("NGUOI_DUNG.MaNguoiDung", ondelete="RESTRICT", onupdate="RESTRICT"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        "ThoiDiemTao", DateTime3, default=clock_now, server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        "ThoiDiemCapNhat", DateTime3, default=clock_now, onupdate=clock_now, nullable=False
+    )
+    __table_args__ = (Index("ix_HOA_DON_DIEN_TU_TrangThai", "TrangThai"),)
 
 
 class KitchenTicket(Base):
