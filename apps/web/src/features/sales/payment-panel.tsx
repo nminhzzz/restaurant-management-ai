@@ -5,7 +5,6 @@ import {
   CircleAlert,
   CircleCheck,
   Copy,
-  Printer,
   QrCode,
   Receipt,
   RefreshCw,
@@ -35,6 +34,8 @@ import { formatDateTime, formatVnd } from "@/lib/format";
 import { loadSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import { useResource } from "@/lib/use-resource";
+
+import { EInvoicePanel } from "./e-invoice";
 
 type OrderLine = {
   MaChiTietOrder: number;
@@ -571,21 +572,6 @@ export function PaymentPanel({
       detail.reload();
     }, "Hủy order thất bại.");
 
-  const reprintInvoice = () =>
-    run(async () => {
-      setInvoice(
-        await apiFetch<InvoiceDetail>(
-          `/sales/orders/${orderId}/invoice/reprint`,
-          {
-            method: "POST",
-            body: {},
-          },
-        ),
-      );
-      // The reprint command must actually reach the printer, not only refresh the preview.
-      window.print();
-    }, "In lại hóa đơn thất bại.");
-
   return (
     <section
       aria-label="Thanh toán"
@@ -1007,8 +993,12 @@ export function PaymentPanel({
         </div>
       )}
 
-      {invoice && (
-        <InvoicePreview invoice={invoice} onReprint={reprintInvoice} />
+      {invoice && <InvoicePreview invoice={invoice} />}
+
+      {settled && (
+        <div className="border-t border-border p-4">
+          <EInvoicePanel orderId={orderId} />
+        </div>
       )}
 
       <Dialog open={verifyOpen} onOpenChange={setVerifyOpen}>
@@ -1151,13 +1141,9 @@ export function PaymentPanel({
   );
 }
 
-export function InvoicePreview({
-  invoice,
-  onReprint,
-}: {
-  invoice: InvoiceDetail;
-  onReprint: () => void;
-}) {
+// The internal invoice stays readable for reconciliation; what the guest receives and
+// any reprint is the electronic invoice (handoff 2026-11-28).
+export function InvoicePreview({ invoice }: { invoice: InvoiceDetail }) {
   return (
     <div className="border-t border-border p-4 print:border-0 print:p-0">
       <div
@@ -1202,15 +1188,6 @@ export function InvoicePreview({
             Phương thức: {invoice.PhuongThucThanhToan}
           </p>
         )}
-      </div>
-      <div className="mt-3 flex gap-2 print:hidden">
-        <Button size="sm" onClick={() => window.print()}>
-          <Printer />
-          In hóa đơn
-        </Button>
-        <Button size="sm" variant="secondary" onClick={onReprint}>
-          In lại
-        </Button>
       </div>
     </div>
   );
