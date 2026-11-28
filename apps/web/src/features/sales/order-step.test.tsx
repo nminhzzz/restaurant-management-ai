@@ -133,14 +133,70 @@ describe("OrderStep", () => {
     );
     const tile = await screen.findByRole("button", { name: /Phở bò/ });
     expect(screen.getByText("Còn 10 suất")).toBeInTheDocument();
-    const held = {
-      items: dishes.items.map((d) =>
-        d.MaMon === 5 ? { ...d, SoSuatKhaDung: 9 } : d,
-      ),
-    };
-    route({ "/catalog/dishes": held });
+    route({
+      "/sales/holds": {
+        MaGiuCho: 99,
+        SoLuong: 1,
+        DonGia: 65000,
+        SoSuatMon: [
+          { MaMon: 5, SoSuatKhaDung: 9, TrangThai: "Hoạt động", PhienBan: 2 },
+          // Gỏi cuốn shares an ingredient and runs out.
+          {
+            MaMon: 8,
+            SoSuatKhaDung: 0,
+            TrangThai: "Hết nguyên liệu",
+            PhienBan: 4,
+          },
+        ],
+      },
+    });
+    const menuCalls = () =>
+      fetchMock.mock.calls.filter(([p]) => p.startsWith("/catalog/dishes"))
+        .length;
+    const before = menuCalls();
     fireEvent.click(tile);
     expect(await screen.findByText("Còn 9 suất")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Gỏi cuốn/ })).toBeDisabled();
+    // Handoff 2026-11-28: the reply carries the counts; nothing on the menu is re-read.
+    expect(menuCalls()).toBe(before);
+  });
+
+  it("ignores a count older than the one on screen", async () => {
+    route({
+      "/catalog/dishes/portions": [
+        { MaMon: 5, SoSuatKhaDung: 7, TrangThai: "Hoạt động", PhienBan: 5 },
+      ],
+      "/sales/holds": {
+        MaGiuCho: 99,
+        SoLuong: 1,
+        DonGia: 65000,
+        SoSuatMon: [
+          { MaMon: 5, SoSuatKhaDung: 9, TrangThai: "Hoạt động", PhienBan: 3 },
+        ],
+      },
+    });
+    render(
+      <OrderStep
+        tableId={4}
+        orderId={null}
+        onBack={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+    const tile = await screen.findByRole("button", { name: /Phở bò/ });
+    // A failed hold re-reads the stored counts at once.
+    fetchMock.mockImplementationOnce(() =>
+      Promise.reject(
+        new ApiError(422, "business_rule", "Không đủ nguyên liệu"),
+      ),
+    );
+    fireEvent.click(tile);
+    expect(await screen.findByText("Còn 7 suất")).toBeInTheDocument();
+    fireEvent.click(tile);
+    await vi.waitFor(() =>
+      expect(screen.getByTestId("cart-total")).toHaveTextContent("65.000 ₫"),
+    );
+    expect(screen.getByText("Còn 7 suất")).toBeInTheDocument();
   });
 
   it("creates a new dine-in order and moves on to payment", async () => {
@@ -493,7 +549,7 @@ describe("OrderStep", () => {
     }
   });
 
-  it("re-reads the menu every 5 seconds and keeps the cart and search", async () => {
+  it("polls only the stored counts every 5 seconds and keeps the cart and search", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       route();
@@ -512,14 +568,31 @@ describe("OrderStep", () => {
       fireEvent.change(screen.getByLabelText("Tìm món"), {
         target: { value: "phở" },
       });
-      const menuCalls = () =>
-        fetchMock.mock.calls.filter(([p]) => p === "/catalog/tables").length;
-      const before = menuCalls();
+      const calls = (path: string) =>
+        fetchMock.mock.calls.filter(([p]) => p === path).length;
+      const tablesBefore = calls("/catalog/tables");
+      const pollsBefore = calls("/catalog/dishes/portions");
 
       await act(async () => {
         vi.advanceTimersByTime(5000);
       });
-      expect(menuCalls()).toBe(before + 1);
+      expect(calls("/catalog/dishes/portions")).toBe(pollsBefore + 1);
+      expect(calls("/catalog/tables")).toBe(tablesBefore);
+      expect(calls("/catalog/dishes?size=200")).toBe(1);
+
+      // A dish added elsewhere changes the polled id set: only then is the menu re-read.
+      route({
+        "/catalog/dishes/portions": [5, 6, 7, 8, 9].map((MaMon) => ({
+          MaMon,
+          SoSuatKhaDung: 3,
+          TrangThai: "Hoạt động",
+          PhienBan: 1,
+        })),
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(5000);
+      });
+      await vi.waitFor(() => expect(calls("/catalog/dishes?size=200")).toBe(2));
       expect(screen.getByLabelText("Tìm món")).toHaveValue("phở");
       expect(screen.getByTestId("cart-total")).toHaveTextContent("65.000 ₫");
     } finally {
