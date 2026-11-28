@@ -12,6 +12,7 @@ from app.modules.catalog.costing import DishCostEstimate, estimate_dish_costs
 from app.modules.catalog.schemas import (
     DishCreate,
     DishOut,
+    DishPortionOut,
     DishUpdate,
     GroupCreate,
     GroupOut,
@@ -38,7 +39,7 @@ from app.modules.catalog.schemas import (
     VisibilityUpdate,
 )
 from app.modules.catalog.versions import active_price, active_prices
-from app.modules.sales import reservations
+from app.modules.sales import portions
 from app.shared import business_date
 from app.shared.pagination import Page
 from app.shared.roles import Role
@@ -122,11 +123,22 @@ async def list_dishes(
     # paginate in memory (small dataset for Task 1)
     start = (page - 1) * size
     sliced = items[start : start + size]
-    prices = await active_prices(session, [d.id for d in sliced], _today())
-    portions = await reservations.available_portions_for_dishes(session, [d.id for d in sliced])
+    ids = [d.id for d in sliced]
+    # Handoff 2026-11-28: due versions are found in two queries, and the counts are read from
+    # SO_SUAT_KHA_DUNG instead of recomputing stock for every dish on every load.
+    await catalog_versions.promote_due_versions_for(session, ids, _today())
+    prices = await active_prices(session, ids, _today())
+    await session.commit()
+    await portions.recompute_queued(session)
+    stored = await portions.stored_for(session, ids)
+    missing = [dish_id for dish_id in ids if dish_id not in stored]
+    if missing:
+        await portions.recompute_isolated(session, missing)
+        stored = await portions.stored_for(session, ids)
     out: list[DishOut] = []
     for d in sliced:
-        status = await svc.display_status_for(session, d)
+        count = stored[d.id].portions if d.id in stored else None
+        status = portions.display_status(d, count)
         out.append(
             DishOut(
                 MaMon=d.id,
@@ -134,13 +146,23 @@ async def list_dishes(
                 MaNhomMon=d.group_id,
                 HinhAnh=d.image_url,
                 GiaHienTai=_money(prices.get(d.id)),
-                SoSuatKhaDung=portions.get(d.id, 0),
+                SoSuatKhaDung=count or 0,
                 TrangThai=status,
                 TamDungThuCong=bool(d.manual_paused),
                 DaXoa=d.is_deleted,
             )
         )
     return Page[DishOut](items=out, total=total, page=page, size=size)
+
+
+@router.get("/dishes/portions", response_model=list[DishPortionOut])
+async def list_dish_portions(
+    user: Principal = Depends(require_roles(Role.MANAGER, Role.CASHIER)),
+    session: AsyncSession = Depends(get_session),
+) -> list[DishPortionOut]:
+    """The order screen's 5-second poll: stored counts only, no stock is recomputed."""
+    await portions.recompute_queued(session)
+    return [DishPortionOut(**view.out()) for view in await portions.read_all(session)]
 
 
 def _number(value) -> float | None:

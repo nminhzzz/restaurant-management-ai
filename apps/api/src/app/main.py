@@ -16,7 +16,7 @@ from app.modules.catalog.router import router as catalog_router
 from app.modules.inventory.lot_status import lot_status_tick
 from app.modules.inventory.router import router as inventory_router
 from app.modules.reports.router import router as reports_router
-from app.modules.sales import payments
+from app.modules.sales import payments, portions
 from app.modules.sales.printing import print_queue_loop
 from app.modules.sales.router import router as sales_router
 from app.modules.settings.router import router as settings_router
@@ -72,6 +72,20 @@ async def _lot_status_loop() -> None:
         await asyncio.sleep(interval)
 
 
+async def _dish_portions_loop() -> None:
+    """Keep SO_SUAT_KHA_DUNG current; the first pass fills it after a migration or restart."""
+    settings = get_settings()
+    if settings.dish_portions_refresh_interval_seconds <= 0:
+        return
+    from app.core.database import get_session_factory
+
+    await portions.run_worker(
+        get_session_factory(),
+        interval_seconds=settings.dish_portions_refresh_interval_seconds,
+        full_every_seconds=settings.dish_portions_full_refresh_seconds,
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     tasks = [
@@ -79,6 +93,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(print_queue_loop()),
         asyncio.create_task(_sepay_sync_loop()),
         asyncio.create_task(_lot_status_loop()),
+        asyncio.create_task(_dish_portions_loop()),
     ]
     try:
         yield

@@ -309,3 +309,110 @@ async def test_two_concurrent_expiry_proposals_make_one_voucher_per_lot():
                     if issue is not None and issue.status == "Chờ duyệt":
                         await inventory.reject_issue(session, issue_id, keeper_id)
                 await session.commit()
+
+
+HOLD_ROUNDS = 10
+
+
+@pytest.mark.asyncio
+async def test_two_tills_holding_the_last_portion_store_the_true_count():
+    """Handoff 2026-11-28: one hold wins the last portion; the stored count ends at 0.
+
+    Both tills recompute right after their commits, so the recomputes overlap. The row lock
+    on SO_SUAT_KHA_DUNG must keep a recompute that read before the winning hold from
+    writing last.
+    """
+    from app.modules.sales import portions, reservations
+
+    async with _application_on_test_database() as factory:
+        await _reference_data(factory)
+        tag = uuid4().hex[:8]
+        async with factory() as session:
+            cashiers = [
+                (
+                    await settings.create_user(
+                        session,
+                        None,
+                        f"gs_{tag}_{i}",
+                        "mat-khau-thu",
+                        "Thu ngân",
+                        None,
+                        Role.CASHIER,
+                    )
+                ).id
+                for i in range(2)
+            ]
+            ingredient = await catalog.create_ingredient(session, None, f"NL {tag}", "g", 0, None)
+            group = await catalog.create_group(session, None, f"Nhóm {tag}")
+            dish = await catalog.create_dish(session, None, f"Món {tag}", group.id, None, 50000)
+            await catalog.apply_price_directly(session, None, dish.id, Decimal(50000))
+            await catalog.assign_recipe(session, None, dish.id, [(ingredient.id, Decimal(100))])
+            await inventory.create_receipt(
+                session,
+                cashiers[0],
+                None,
+                None,
+                [
+                    {
+                        "ingredient_id": ingredient.id,
+                        "quantity": 100 * HOLD_ROUNDS,
+                        "unit_price": 200,
+                    }
+                ],
+            )
+            await session.commit()
+            dish_id = dish.id
+
+        async def hold(cashier_id: int, barrier: asyncio.Barrier) -> tuple[int, int] | None:
+            async with factory() as session:
+                await barrier.wait()
+                try:
+                    reservation = await reservations.create_hold(
+                        session,
+                        user_id=cashier_id,
+                        selection_code=None,
+                        table_id=None,
+                        dish_id=dish_id,
+                        quantity=1,
+                    )
+                except BusinessRuleError:
+                    await session.rollback()
+                    await portions.recompute(session, [dish_id])
+                    return None
+                await portions.commit_and_recompute(session)
+                return reservation.id, cashier_id
+
+        held: list[tuple[int, int]] = []
+        try:
+            for left in range(HOLD_ROUNDS, 0, -1):
+                if left > 1:
+                    # Leave exactly one portion free for the two tills to race for.
+                    async with factory() as session:
+                        filler = await reservations.create_hold(
+                            session,
+                            user_id=cashiers[0],
+                            selection_code=None,
+                            table_id=None,
+                            dish_id=dish_id,
+                            quantity=left - 1,
+                        )
+                        await session.commit()
+                        held.append((filler.id, cashiers[0]))
+                barrier = asyncio.Barrier(2)
+                results = await asyncio.gather(*(hold(c, barrier) for c in cashiers))
+                winners = [r for r in results if r is not None]
+                assert len(winners) == 1, results
+                held.extend(winners)
+                async with factory() as session:
+                    stored = (await portions.stored_for(session, [dish_id]))[dish_id]
+                    assert stored.portions == 0
+                async with factory() as session:
+                    for hold_id, owner in held:
+                        await reservations.release_hold(session, hold_id=hold_id, user_id=owner)
+                    await session.commit()
+                held.clear()
+        finally:
+            async with factory() as session:
+                for hold_id, owner in held:
+                    await reservations.release_hold(session, hold_id=hold_id, user_id=owner)
+                await session.commit()

@@ -87,6 +87,15 @@ class DishOut(BaseModel):
     model_config = {"from_attributes": True, "populate_by_name": True}
 
 
+class DishPortionOut(BaseModel):
+    MaMon: int
+    # None: the dish has no recipe in force, so no count applies.
+    SoSuatKhaDung: int | None
+    TrangThai: str
+    # Grows with every stored change; the screen ignores a reply older than what it shows.
+    PhienBan: int
+
+
 class PriceScheduleRequest(BaseModel):
     Gia: Decimal = Field(ge=0)
     BusinessDateApDung: date | None = None

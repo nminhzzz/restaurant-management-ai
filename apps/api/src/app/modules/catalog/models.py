@@ -112,6 +112,25 @@ class Dish(Base):
     is_deleted: Mapped[bool] = mapped_column("DaXoa", default=False, nullable=False)
 
 
+class DishPortion(Base):
+    """Derived, stored portion count the order screen reads instead of recomputing it."""
+
+    __tablename__ = "SO_SUAT_KHA_DUNG"
+    dish_id: Mapped[int] = mapped_column(
+        "MaMon",
+        BigInteger,
+        ForeignKey("MON_AN.MaMon", ondelete="CASCADE", onupdate="RESTRICT"),
+        primary_key=True,
+        autoincrement=False,
+    )
+    # NULL: the dish has no recipe in force, so it is never reported as out of stock.
+    portions: Mapped[int | None] = mapped_column("SoSuat", Integer, nullable=True)
+    version: Mapped[int] = mapped_column("PhienBan", BigInteger, nullable=False, default=0)
+    computed_at: Mapped[datetime] = mapped_column(
+        "ThoiDiemTinh", DateTime3, default=clock_now, server_default=func.now(), nullable=False
+    )
+
+
 class DishPriceVersion(Base):
     __tablename__ = "LICH_SU_GIA_MON"
     id: Mapped[int] = mapped_column(

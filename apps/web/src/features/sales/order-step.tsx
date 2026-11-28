@@ -40,6 +40,14 @@ type Dish = {
 
 type Group = { MaNhomMon: number; TenNhom: string };
 
+// Handoff 2026-11-28: stored count of one dish, as the poll and the hold replies send it.
+type PortionCount = {
+  MaMon: number;
+  SoSuatKhaDung: number | null;
+  TrangThai: string;
+  PhienBan: number;
+};
+
 type CartLine = {
   MaMon: number;
   TenMon: string;
@@ -71,6 +79,13 @@ function requestId(): string {
     `req-${Date.now()}-${Math.random().toString(36).slice(2)}`
   );
 }
+
+type HoldReply = {
+  MaGiuCho: number;
+  SoLuong?: number;
+  DonGia?: number | null;
+  SoSuatMon?: PortionCount[];
+};
 
 type CreatedOrder = {
   MaOrder: number;
@@ -127,7 +142,7 @@ async function loadMenu(orderId: number | null) {
   return {
     tables: Array.isArray(tables) ? tables : [],
     names: new Map(all.map((d) => [d.MaMon, d.TenMon])),
-    dishes: all.filter((d) => !HIDDEN.has(d.TrangThai ?? "")),
+    dishes: all,
     groups: Array.isArray(groups) ? groups : [],
     order,
   };
@@ -238,23 +253,76 @@ export function OrderStep({
     );
   }, [restored, selectionCode]);
 
-  // TC-SALE-01: a hold takes stock away from "Còn N suất", so re-read the counts in the
-  // background whenever the held quantities change (the first render already has them).
+  // TC-SALE-01 / handoff 2026-11-28: the menu is loaded once; only the stored counts move.
+  // Hold replies carry the counts they changed, and a light poll follows other tills.
+  // A reply older than what is shown (lower PhienBan) never overwrites it.
+  const [counts, setCounts] = useState<Map<number, PortionCount>>(
+    () => new Map(),
+  );
+  const applyCounts = useCallback((rows: PortionCount[] | undefined) => {
+    if (!Array.isArray(rows) || rows.length === 0) return;
+    setCounts((previous) => {
+      let next: Map<number, PortionCount> | null = null;
+      for (const row of rows) {
+        const shown = previous.get(row.MaMon);
+        if (shown && shown.PhienBan >= row.PhienBan) continue;
+        next ??= new Map(previous);
+        next.set(row.MaMon, row);
+      }
+      return next ?? previous;
+    });
+  }, []);
+  // A dish added to or removed from the menu elsewhere shows up as a different id set in
+  // the poll; only then (or once a minute, for names and prices) is the menu re-read.
   const { refresh: refreshMenu } = menu;
-  const heldKey = cart.map((l) => `${l.MaMon}:${l.SoLuong}`).join(",");
-  const countedHeldKey = useRef(heldKey);
+  const menuIds = useRef<string | null>(null);
+  const loadedDishes = menu.status === "ready" ? menu.data.dishes : null;
   useEffect(() => {
-    if (countedHeldKey.current === heldKey) return;
-    countedHeldKey.current = heldKey;
-    refreshMenu();
-  }, [heldKey, refreshMenu]);
-  useVisibleInterval(refreshMenu, 5000, menu.status === "ready");
+    menuIds.current = loadedDishes
+      ? loadedDishes
+          .map((d) => d.MaMon)
+          .sort((a, b) => a - b)
+          .join(",")
+      : null;
+  }, [loadedDishes]);
+  const polling = useRef(false);
+  const pollCounts = useCallback(async () => {
+    // Overlapping polls (timer + a refused hold) collapse into the one in flight.
+    if (polling.current) return;
+    polling.current = true;
+    try {
+      const rows = await apiFetch<PortionCount[]>("/catalog/dishes/portions");
+      if (!Array.isArray(rows)) return;
+      applyCounts(rows);
+      const polledIds = rows
+        .map((row) => row.MaMon)
+        .sort((a, b) => a - b)
+        .join(",");
+      if (menuIds.current !== null && polledIds !== menuIds.current) {
+        refreshMenu();
+      }
+    } catch {
+      // Keep the counts on screen; the next poll tries again.
+    } finally {
+      polling.current = false;
+    }
+  }, [applyCounts, refreshMenu]);
+  useVisibleInterval(pollCounts, 5000, menu.status === "ready");
+  useVisibleInterval(refreshMenu, 60000, menu.status === "ready");
 
   if (menu.status === "loading") return <LoadingState rows={6} />;
   if (menu.status === "error")
     return <ErrorState message={menu.message} onRetry={menu.reload} />;
 
-  const { tables, dishes, groups, names, order } = menu.data;
+  const { tables, groups, names, order } = menu.data;
+  const dishes = menu.data.dishes
+    .map((d) => {
+      const live = counts.get(d.MaMon);
+      return live
+        ? { ...d, SoSuatKhaDung: live.SoSuatKhaDung, TrangThai: live.TrangThai }
+        : d;
+    })
+    .filter((d) => !HIDDEN.has(d.TrangThai ?? ""));
   const tableName =
     tableId === null
       ? "Mang về"
@@ -293,11 +361,7 @@ export function OrderStep({
         await resize(existing, existing.SoLuong + 1);
         return;
       }
-      const hold = await apiFetch<{
-        MaGiuCho: number;
-        SoLuong?: number;
-        DonGia?: number | null;
-      }>("/sales/holds", {
+      const hold = await apiFetch<HoldReply>("/sales/holds", {
         method: "POST",
         body: {
           selection_code: selectionCode,
@@ -307,6 +371,7 @@ export function OrderStep({
           quantity: 1,
         },
       });
+      applyCounts(hold.SoSuatMon);
       setCart((prev) => {
         if (prev.some((l) => l.MaMon === dish.MaMon)) return prev;
         return [
@@ -326,6 +391,8 @@ export function OrderStep({
       setError(
         messageOf(e, "Không giữ được món. Kiểm tra tồn kho rồi thử lại."),
       );
+      // The count on screen may be behind another till: show the current one.
+      void pollCounts();
     } finally {
       setAdding(null);
     }
@@ -341,11 +408,7 @@ export function OrderStep({
     if (line.expired) {
       // An expired hold cannot be patched: reserve the new quantity with today's
       // price/recipe and drop the stale one, so the cashier can keep adjusting.
-      const hold = await apiFetch<{
-        MaGiuCho: number;
-        SoLuong?: number;
-        DonGia?: number | null;
-      }>("/sales/holds", {
+      const hold = await apiFetch<HoldReply>("/sales/holds", {
         method: "POST",
         body: {
           selection_code: selectionCode,
@@ -355,9 +418,11 @@ export function OrderStep({
           quantity,
         },
       });
-      await apiFetch(`/sales/holds/${line.holdId}`, { method: "DELETE" }).catch(
-        () => undefined,
-      );
+      applyCounts(hold.SoSuatMon);
+      const dropped = await apiFetch<HoldReply>(`/sales/holds/${line.holdId}`, {
+        method: "DELETE",
+      }).catch(() => undefined);
+      applyCounts(dropped?.SoSuatMon);
       updateLine(line.MaMon, {
         holdId: hold.MaGiuCho,
         SoLuong: hold.SoLuong ?? quantity,
@@ -366,10 +431,11 @@ export function OrderStep({
       });
       return;
     }
-    const updated = await apiFetch<{ MaGiuCho: number; SoLuong: number }>(
+    const updated = await apiFetch<HoldReply & { SoLuong: number }>(
       `/sales/holds/${line.holdId}`,
       { method: "PATCH", body: { quantity } },
     );
+    applyCounts(updated.SoSuatMon);
     updateLine(line.MaMon, { SoLuong: updated.SoLuong });
   }
 
@@ -392,7 +458,11 @@ export function OrderStep({
     setError(null);
     try {
       if (next <= 0) {
-        await apiFetch(`/sales/holds/${line.holdId}`, { method: "DELETE" });
+        const released = await apiFetch<HoldReply>(
+          `/sales/holds/${line.holdId}`,
+          { method: "DELETE" },
+        );
+        applyCounts(released?.SoSuatMon);
         setCart((prev) => prev.filter((l) => l.MaMon !== line.MaMon));
       } else {
         await resize(line, next);
@@ -421,10 +491,11 @@ export function OrderStep({
     setError(null);
     setCancelling(true);
     try {
-      await apiFetch("/sales/holds/release", {
+      const released = await apiFetch<HoldReply>("/sales/holds/release", {
         method: "POST",
         body: { selection_code: selectionCode, order_id: orderId },
       });
+      applyCounts(released?.SoSuatMon);
       setCart([]);
       submitRequestId.current = null;
       toast.success("Đã hủy lượt chọn và giải phóng nguyên liệu đang giữ.");

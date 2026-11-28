@@ -14,6 +14,7 @@ EXPECTED_TABLES = {
     "NHAT_KY_HE_THONG",
     "NHOM_MON",
     "MON_AN",
+    "SO_SUAT_KHA_DUNG",
     "LICH_SU_GIA_MON",
     "CONG_THUC",
     "CHI_TIET_CONG_THUC",
