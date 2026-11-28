@@ -4,6 +4,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.modules.catalog.schemas import DishPortionOut
+
 
 class ReleaseTableIn(BaseModel):
     order_id: int | None = Field(..., gt=0)
@@ -106,3 +108,5 @@ class HoldOut(BaseModel):
     DonGia: float | None = None
     MaPhienBanGia: int | None = None
     MaCongThuc: int | None = None
+    # Handoff 2026-11-28: fresh counts of the dishes this change affected.
+    SoSuatMon: list[DishPortionOut] = []

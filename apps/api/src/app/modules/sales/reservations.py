@@ -680,6 +680,14 @@ async def available_portions_for_dishes(
     session: AsyncSession, dish_ids: list[int], now: datetime | None = None
 ) -> dict[int, int]:
     """Batch the menu availability query: a handful of queries for the whole page."""
+    counts = await portions_or_none_for_dishes(session, dish_ids, now)
+    return {dish_id: count or 0 for dish_id, count in counts.items()}
+
+
+async def portions_or_none_for_dishes(
+    session: AsyncSession, dish_ids: list[int], now: datetime | None = None
+) -> dict[int, int | None]:
+    """Portions per dish; None for a dish without a recipe in force (never "short")."""
     if not dish_ids:
         return {}
     moment = now or _now()
@@ -699,7 +707,7 @@ async def available_portions_for_dishes(
     for dish_id, recipe_id in recipe_rows:
         recipes.setdefault(int(dish_id), int(recipe_id))
     if not recipes:
-        return {int(dish_id): 0 for dish_id in dish_ids}
+        return {int(dish_id): None for dish_id in dish_ids}
 
     item_rows = (
         await session.execute(
@@ -717,12 +725,13 @@ async def available_portions_for_dishes(
         ingredient_ids.add(int(ingredient_id))
 
     if not ingredient_ids:
-        return {int(dish_id): 0 for dish_id in dish_ids}
+        return {int(dish_id): (0 if int(dish_id) in recipes else None) for dish_id in dish_ids}
     today = moment.date()
     lots = list(
         (
             await session.execute(
-                select(IngredientLot).where(
+                select(IngredientLot)
+                .where(
                     IngredientLot.ingredient_id.in_(list(ingredient_ids)),
                     IngredientLot.quantity_remaining > 0,
                     IngredientLot.status.not_in((LotStatus.HET_HAN.value, LotStatus.DA_HUY.value)),
@@ -731,6 +740,8 @@ async def available_portions_for_dishes(
                         IngredientLot.expiry_date >= today,
                     ),
                 )
+                # A long-lived session must not count lots from its identity map.
+                .execution_options(populate_existing=True)
             )
         )
         .scalars()
@@ -744,7 +755,7 @@ async def available_portions_for_dishes(
             Decimal(str(lot.quantity_remaining)) - held.get(lot.id, Decimal(0)),
         )
 
-    result: dict[int, int] = {}
+    result: dict[int, int | None] = {}
     for dish_id, recipe_id in recipes.items():
         portions: int | None = None
         for ingredient_id, quantity in by_recipe.get(recipe_id, []):
@@ -755,7 +766,7 @@ async def available_portions_for_dishes(
                 ingredient_portions if portions is None else min(portions, ingredient_portions)
             )
         result[dish_id] = max(portions or 0, 0)
-    return {int(dish_id): result.get(int(dish_id), 0) for dish_id in dish_ids}
+    return {int(dish_id): result.get(int(dish_id)) for dish_id in dish_ids}
 
 
 async def available_portions(

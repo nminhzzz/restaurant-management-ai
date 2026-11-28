@@ -118,6 +118,36 @@ async def promote_due_versions(session: AsyncSession, dish_id: int, bd: date) ->
     await _promote_due_recipe_versions(session, dish_id, bd)
 
 
+async def _promote_due_prices_for(
+    session: AsyncSession, dish_ids: Sequence[int] | None, bd: date
+) -> None:
+    due = select(DishPriceVersion.dish_id).where(
+        DishPriceVersion.status == VersionStatus.NHAP.value,
+        DishPriceVersion.business_date <= bd,
+    )
+    if dish_ids is not None:
+        due = due.where(DishPriceVersion.dish_id.in_(list(dish_ids)))
+    for dish_id in sorted({int(d) for (d,) in await session.execute(due.distinct())}):
+        await _promote_due_price_versions(session, dish_id, bd)
+
+
+async def promote_due_versions_for(
+    session: AsyncSession, dish_ids: Sequence[int] | None, bd: date
+) -> None:
+    """`promote_due_versions` for many dishes (all when None), two queries when none is due."""
+    if dish_ids is not None and not dish_ids:
+        return
+    await _promote_due_prices_for(session, dish_ids, bd)
+    due_recipes = select(Recipe.dish_id).where(
+        Recipe.status == VersionStatus.NHAP.value,
+        Recipe.business_date <= bd,
+    )
+    if dish_ids is not None:
+        due_recipes = due_recipes.where(Recipe.dish_id.in_(list(dish_ids)))
+    for dish_id in sorted({int(d) for (d,) in await session.execute(due_recipes.distinct())}):
+        await _promote_due_recipe_versions(session, dish_id, bd)
+
+
 async def active_price_version(
     session: AsyncSession, dish_id: int, bd: date
 ) -> DishPriceVersion | None:
@@ -147,8 +177,7 @@ async def active_prices(
     """`active_price_version` for many dishes; dishes without a price are absent."""
     if not dish_ids:
         return {}
-    for dish_id in set(dish_ids):
-        await _promote_due_price_versions(session, dish_id, bd)
+    await _promote_due_prices_for(session, dish_ids, bd)
     rows = await session.execute(
         select(DishPriceVersion)
         .where(

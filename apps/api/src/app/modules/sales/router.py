@@ -18,7 +18,8 @@ from app.core.database import get_session
 from app.core.dependencies import Principal, require_roles
 from app.core.errors import NotFoundError, UnauthenticatedError
 from app.modules.catalog.models import Dish, DishPriceVersion
-from app.modules.sales import floor, orders, payments, reservations
+from app.modules.catalog.schemas import DishPortionOut
+from app.modules.sales import floor, orders, payments, portions, reservations
 from app.modules.sales.gateways import sepay
 from app.modules.sales.models import Invoice, KitchenTicket, Order, OrderLine, Reservation
 from app.modules.sales.schemas import (
@@ -50,7 +51,9 @@ def _line_payload(line: OrderLine) -> dict:
     }
 
 
-async def _hold_payload(session: AsyncSession, hold: Reservation) -> HoldOut:
+async def _hold_payload(
+    session: AsyncSession, hold: Reservation, counts: list[portions.PortionView] | None = None
+) -> HoldOut:
     dish = await session.get(Dish, hold.dish_id)
     price = (
         await session.get(DishPriceVersion, hold.price_version_id)
@@ -70,6 +73,7 @@ async def _hold_payload(session: AsyncSession, hold: Reservation) -> HoldOut:
         DonGia=float(price.price) if price is not None else None,
         MaPhienBanGia=hold.price_version_id,
         MaCongThuc=hold.recipe_id,
+        SoSuatMon=[DishPortionOut(**view.out()) for view in counts or []],
     )
 
 
@@ -121,8 +125,8 @@ async def create_hold(
         quantity=payload.quantity,
         note=payload.note,
     )
-    await session.commit()
-    return await _hold_payload(session, hold)
+    counts = await portions.commit_and_recompute(session)
+    return await _hold_payload(session, hold, counts)
 
 
 @router.get("/holds", response_model=list[HoldOut])
@@ -157,8 +161,8 @@ async def release_selection(
         selection_code=payload.selection_code,
         order_id=payload.order_id,
     )
-    await session.commit()
-    return {"released": released}
+    counts = await portions.commit_and_recompute(session)
+    return {"released": released, "SoSuatMon": [view.out() for view in counts]}
 
 
 @router.patch("/holds/{hold_id}", response_model=HoldOut)
@@ -176,8 +180,8 @@ async def update_hold(
         hold = await reservations.update_hold(
             session, hold_id=hold_id, user_id=user.user_id, quantity=payload.quantity
         )
-    await session.commit()
-    return await _hold_payload(session, hold)
+    counts = await portions.commit_and_recompute(session)
+    return await _hold_payload(session, hold, counts)
 
 
 @router.delete("/holds/{hold_id}")
@@ -187,8 +191,12 @@ async def release_hold(
     user: Principal = Depends(require_roles(Role.MANAGER, Role.CASHIER)),
 ):
     hold = await reservations.release_hold(session, hold_id=hold_id, user_id=user.user_id)
-    await session.commit()
-    return {"MaGiuCho": hold.id, "TrangThai": hold.status}
+    counts = await portions.commit_and_recompute(session)
+    return {
+        "MaGiuCho": hold.id,
+        "TrangThai": hold.status,
+        "SoSuatMon": [view.out() for view in counts],
+    }
 
 
 @router.post("/orders", status_code=201)

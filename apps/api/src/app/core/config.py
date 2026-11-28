@@ -106,6 +106,10 @@ class Settings(BaseSettings):
     sepay_poll_interval_seconds: int = Field(default=30, ge=0)
     # Lots turn "Sắp hết hạn"/"Hết hạn" with the calendar, not with a stock movement.
     lot_status_refresh_interval_seconds: int = Field(default=3600, ge=0)
+    # Handoff 2026-11-28: stored dish portions follow hold expiry and a new Business Date
+    # within this many seconds, and are fully recomputed every `..._full_...` seconds.
+    dish_portions_refresh_interval_seconds: int = Field(default=15, ge=0)
+    dish_portions_full_refresh_seconds: int = Field(default=300, ge=1)
 
     # NFR-05 requires one read-only account per role, each granted SELECT on that
     # role's view only — never a single account shared by all three roles.
