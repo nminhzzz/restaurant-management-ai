@@ -8,7 +8,8 @@ Nguồn yêu cầu: `docs/ba-handoff-2026-11-28-order-load.md`, mục "Bổ sung
 | Điểm | Chốt |
 | --- | --- |
 | Nhà cung cấp | Chưa chọn. Dùng simulator nội bộ sau một interface; đầu nối thật cắm vào sau. |
-| Người mua | Tùy chọn. Để trống là khách lẻ; có MST thì bắt buộc tên đơn vị và địa chỉ. |
+| Người mua | Mặc định khách lẻ. Mục **Xuất hóa đơn cho công ty** mở 3 ô bắt buộc: tên công ty, MST, địa chỉ (chốt 29/11). |
+| Email | Tùy chọn cho cả khách lẻ và công ty. Có email thì gửi đúng PDF đã lưu qua SMTP (Gmail khi demo) sau khi phát hành; tiêu đề sandbox ghi "Hóa đơn thử nghiệm" (chốt 29/11). |
 | Thuế | Giá bán đã gồm VAT. Tách tiền trước thuế/tiền thuế theo `EINVOICE_VAT_RATE` (mặc định 8%). |
 | PDF | Sinh bằng `fpdf2` + font DejaVu Sans; lưu bytes lúc phát hành, in lại mở đúng file đó. |
 
@@ -30,7 +31,11 @@ Nguồn yêu cầu: `docs/ba-handoff-2026-11-28-order-load.md`, mục "Bổ sung
    Khi nhà cung cấp đã phát hành, trạng thái **Đã phát hành** được commit trước khi lấy PDF; lấy PDF
    lỗi thì lần mở **Xem/In** đầu tiên lấy lại.
 6. **Xem/In hóa đơn điện tử** mở PDF đã lưu ở tab mới. Mở lại đơn và in lại vẫn là file đó.
-7. Bỏ nút **In hóa đơn** và **In lại** hóa đơn nội bộ khỏi màn Đã thanh toán và màn chi tiết đơn.
+7. **Gửi email** (29/11): hóa đơn vừa sang **Đã phát hành** và có email thì gửi PDF đã lưu, một
+   lần. Trạng thái thư (Đang gửi / Đã gửi / Gửi lỗi) lưu riêng; gửi lỗi thì hóa đơn vẫn **Đã
+   phát hành** và vẫn in được. **Gửi lại email** cho sửa địa chỉ nhận rồi gửi lại cùng hóa đơn,
+   không phát hành thêm; nội dung hóa đơn (`DuLieuGui`) giữ địa chỉ lúc phát hành.
+8. Bỏ nút **In hóa đơn** và **In lại** hóa đơn nội bộ khỏi màn Đã thanh toán và màn chi tiết đơn.
    Nội dung hóa đơn nội bộ vẫn xem được để đối soát; API `/invoice/reprint` giữ cho dữ liệu cũ.
 
 ## Chống phát hành trùng
@@ -48,12 +53,16 @@ người mua); `MaGiaoDichNCC`; `MauSo`; `KyHieu`; `SoHoaDonDienTu`; `ThoiDiemPh
 `LoiPhatHanh`; `NoiDungPdf` MEDIUMBLOB; `SoLanGui`; `NguoiPhatHanh` FK `NGUOI_DUNG`;
 `ThoiDiemTao`; `ThoiDiemCapNhat`. Migration `d29112600001`.
 
+Gửi email (migration `d29112600003`): `EmailNhan`; `TrangThaiEmail` (Đang gửi / Đã gửi /
+Gửi lỗi); `SoLanGuiEmail`; `LoiGuiEmail`; `ThoiDiemGuiEmail`.
+
 ## API (Thu ngân, Quản lý; đơn đã thanh toán)
 
 - `GET /sales/orders/{id}/e-invoice`: trạng thái và nội dung đã chốt (cho popup).
 - `POST /sales/orders/{id}/e-invoice` `{NguoiMua?}`: xác nhận phát hành / thử lại.
 - `POST /sales/orders/{id}/e-invoice/check`: kiểm tra trạng thái.
 - `GET /sales/orders/{id}/e-invoice/pdf`: PDF đã phát hành (`Cache-Control: private, no-store`).
+- `POST /sales/orders/{id}/e-invoice/email` `{Email}`: gửi lại PDF đã lưu, có thể tới địa chỉ đã sửa.
 
 ## Cấu hình (`.env`)
 
@@ -61,6 +70,11 @@ người mua); `MaGiaoDichNCC`; `MauSo`; `KyHieu`; `SoHoaDonDienTu`; `ThoiDiemPh
 `EINVOICE_SELLER_TAX_CODE`, `EINVOICE_TEMPLATE=1`, `EINVOICE_SERIES=C26TSB`,
 `EINVOICE_TIMEOUT_SECONDS=10`, `EINVOICE_SIMULATOR_MODE=ok|error|timeout` (giả lập lỗi để nghiệm
 thu). API từ chối khởi động nếu dùng simulator với `EINVOICE_ENVIRONMENT=production`.
+
+Email: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_SECURITY=starttls` (hoặc `ssl` với
+cổng 465), `SMTP_USERNAME`, `SMTP_PASSWORD` (App Password của Gmail, không phải mật khẩu đăng
+nhập), `SMTP_FROM` (mặc định bằng `SMTP_USERNAME`), `SMTP_TIMEOUT_SECONDS=10`. Thiếu cấu hình thì
+vẫn phát hành, thư ghi **Gửi lỗi**.
 
 ## Bảo mật
 
@@ -72,6 +86,7 @@ không ghi khóa hay thông tin người mua. Endpoint PDF yêu cầu đăng nh�
 - Nhà cung cấp, tài khoản sandbox và tài liệu API (idempotency theo mã tham chiếu, tra cứu, PDF).
 - Mẫu số, ký hiệu, MST người bán, thuế suất áp dụng cho nhà hàng.
 - Thời điểm lập hóa đơn theo nghiệp vụ, quy trình hoàn tiền/điều chỉnh/thay thế hóa đơn.
+- Nhà cung cấp thật thường tự gửi thư cho người mua; khi đó tắt bước gửi SMTP để khỏi gửi hai lần.
 - Webhook (nếu nhà cung cấp dùng): xác thực, chống trùng và sai thứ tự.
 - Tài liệu 03 đang xếp "hóa đơn điện tử" vào mức Won't (dòng 1031) và báo cáo §1.4.3, §6 ghi
   ngoài phạm vi: cần sửa tài liệu cho khớp.
