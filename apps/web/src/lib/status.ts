@@ -34,6 +34,10 @@ const TONES: Record<string, StatusTone> = {
   "Đã phát hành": "success",
   "Phát hành lỗi": "danger",
   "Chưa rõ kết quả": "warning",
+  // Kitchen progress of a sent dish (handoff 2026-11-29); the old flow's done states stay neutral.
+  "Đang chế biến": "warning",
+  "Hoàn thành": "success",
+  "Đã xác nhận xong": "neutral",
   // Mailing the e-invoice PDF (handoff 2026-11-29).
   "Đang gửi": "primary",
   "Đã gửi": "success",
