@@ -130,7 +130,7 @@ describe("EInvoicePanel", () => {
     render(<EInvoicePanel orderId={7} />);
 
     const view = await screen.findByRole("button", {
-      name: "Xem/In hóa đơn điện tử",
+      name: "In hóa đơn",
     });
     fireEvent.click(view);
     await waitFor(() => expect(tab.location.href).toBe("blob:hoa-don"));

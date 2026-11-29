@@ -71,7 +71,7 @@ function messageOf(error: unknown, fallback: string): string {
 
 /**
  * Handoff 2026-11-28: the paid order's electronic invoice. Opening the popup sends
- * nothing; "Xác nhận phát hành" does. Once issued, Xem/In opens the provider's PDF of
+ * nothing; "Xác nhận phát hành" does. Once issued, In hóa đơn opens the provider's PDF of
  * that same invoice in a new tab, every time.
  */
 export function EInvoicePanel({
@@ -245,7 +245,7 @@ export function EInvoicePanel({
         {status === "Đã phát hành" && data.CoPdf && (
           <Button size="sm" onClick={viewPdf} disabled={busy}>
             <FileText />
-            Xem/In hóa đơn điện tử
+            In hóa đơn
           </Button>
         )}
       </div>
