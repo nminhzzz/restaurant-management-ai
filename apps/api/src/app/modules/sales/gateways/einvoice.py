@@ -114,124 +114,109 @@ def _vnd(value: Any) -> str:
 def render_pdf(request: dict[str, Any], invoice: IssuedInvoice, *, sandbox: bool) -> bytes:
     from fpdf import FPDF
 
-    pdf = FPDF(format="A4")
+    pdf = FPDF(format=(80, 210))
+    pdf.set_margins(4, 5, 4)
+    pdf.set_auto_page_break(auto=True, margin=5)
     pdf.add_font("DejaVu", "", str(_FONTS / "DejaVuSans.ttf"))
     pdf.add_font("DejaVu", "B", str(_FONTS / "DejaVuSans-Bold.ttf"))
-    pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
     width = pdf.epw
 
-    pdf.set_font("DejaVu", "B", 15)
-    pdf.cell(width, 9, "HÓA ĐƠN GIÁ TRỊ GIA TĂNG", align="C", new_x="LMARGIN", new_y="NEXT")
-    if sandbox:
-        pdf.set_text_color(200, 0, 0)
-        pdf.set_font("DejaVu", "B", 11)
-        pdf.cell(
-            width,
-            7,
-            "HÓA ĐƠN THỬ NGHIỆM - KHÔNG CÓ GIÁ TRỊ PHÁP LÝ",
-            align="C",
-            new_x="LMARGIN",
-            new_y="NEXT",
-        )
-        pdf.set_text_color(0, 0, 0)
-    pdf.set_font("DejaVu", "", 10)
-    pdf.cell(
-        width,
-        6,
-        f"Mẫu số: {invoice.template}   Ký hiệu: {invoice.series}   Số: {invoice.number}",
-        align="C",
-        new_x="LMARGIN",
-        new_y="NEXT",
-    )
-    issued = invoice.issued_at
-    pdf.cell(
-        width,
-        6,
-        f"Ngày {issued.day:02d} tháng {issued.month:02d} năm {issued.year}",
-        align="C",
-        new_x="LMARGIN",
-        new_y="NEXT",
-    )
-    pdf.ln(3)
-
     seller = request.get("NguoiBan") or {}
     buyer = request.get("NguoiMua") or {}
+    pdf.set_font("DejaVu", "B", 12)
+    pdf.multi_cell(
+        width, 5, seller.get("Ten") or "Nhà hàng", align="C", new_x="LMARGIN", new_y="NEXT"
+    )
+    pdf.set_font("DejaVu", "", 8)
+    tax_code = seller.get("MaSoThue")
+    for value in (seller.get("DiaChi"), f"MST: {tax_code}" if tax_code else None):
+        if value:
+            pdf.multi_cell(width, 4, str(value), align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(3)
+    pdf.set_font("DejaVu", "B", 10)
+    pdf.cell(width, 5, "HÓA ĐƠN GIÁ TRỊ GIA TĂNG", align="C", new_x="LMARGIN", new_y="NEXT")
+    if sandbox:
+        pdf.set_font("DejaVu", "B", 7.5)
+        pdf.cell(width, 4, "HÓA ĐƠN THỬ NGHIỆM", align="C", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.set_font("DejaVu", "", 8)
+    issued = invoice.issued_at
     rows = [
-        ("Đơn vị bán hàng", seller.get("Ten") or ""),
-        ("Mã số thuế", seller.get("MaSoThue") or ""),
-        ("Địa chỉ", seller.get("DiaChi") or ""),
+        ("Số hóa đơn", invoice.number),
+        ("Ngày xuất", f"{issued:%d/%m/%Y %H:%M}"),
+        ("Đơn hàng", request.get("MaOrderHienThi")),
+        ("Thanh toán", request.get("PhuongThucThanhToan")),
     ]
     if buyer.get("KhachLe"):
-        rows.append(("Người mua", "Khách lẻ không lấy hóa đơn"))
+        rows.append(("Người mua", "Khách lẻ"))
     else:
         rows += [
-            ("Họ tên người mua", buyer.get("HoTen") or ""),
-            ("Tên đơn vị", buyer.get("TenDonVi") or ""),
-            ("Mã số thuế", buyer.get("MaSoThue") or ""),
-            ("Địa chỉ", buyer.get("DiaChi") or ""),
+            ("Người mua", buyer.get("HoTen")),
+            ("Tên đơn vị", buyer.get("TenDonVi")),
+            ("MST người mua", buyer.get("MaSoThue")),
+            ("Địa chỉ người mua", buyer.get("DiaChi")),
         ]
-    rows.append(("Hình thức thanh toán", request.get("PhuongThucThanhToan") or ""))
     for label, value in rows:
-        pdf.set_font("DejaVu", "B", 10)
-        pdf.cell(45, 6, f"{label}:")
-        pdf.set_font("DejaVu", "", 10)
-        pdf.multi_cell(width - 45, 6, str(value), new_x="LMARGIN", new_y="NEXT")
+        if value:
+            pdf.multi_cell(width, 4, f"{label}: {value}", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(2)
 
-    columns = [
-        ("STT", 10, "C"),
-        ("Tên hàng hóa, dịch vụ", 62, "L"),
-        ("ĐVT", 14, "C"),
-        ("SL", 12, "R"),
-        ("Đơn giá", 30, "R"),
-        ("Thành tiền", width - 128, "R"),
-    ]
-    pdf.set_font("DejaVu", "B", 9)
-    for title, size, _ in columns:
-        pdf.cell(size, 7, title, border=1, align="C")
-    pdf.ln()
-    pdf.set_font("DejaVu", "", 9)
-    for line in request.get("lines", []):
-        values = [
-            str(line["STT"]),
-            str(line["TenMon"]),
-            str(line["DonViTinh"]),
-            str(line["SoLuong"]),
-            _vnd(line["DonGiaChuaThue"]),
-            _vnd(line["ThanhTienChuaThue"]),
-        ]
-        for (_, size, align), value in zip(columns, values, strict=True):
-            pdf.cell(size, 7, value, border=1, align=align)
-        pdf.ln()
-
+    pdf.set_font("DejaVu", "", 7)
+    # The table wraps long dish names and repeats its headings on a new page.
+    with pdf.table(
+        width=width,
+        col_widths=(6, 23, 7, 5, 15, 16),
+        text_align=("CENTER", "LEFT", "CENTER", "RIGHT", "RIGHT", "RIGHT"),
+        line_height=3.6,
+        padding=(0.65, 0.55),
+    ) as table:
+        table.row(("#", "Tên món", "ĐVT", "SL", "Đơn giá", "Thành tiền"))
+        for line in request.get("lines", []):
+            table.row(
+                (
+                    str(line["STT"]),
+                    str(line["TenMon"]),
+                    str(line["DonViTinh"]),
+                    str(line["SoLuong"]),
+                    _vnd(line["DonGiaChuaThue"]),
+                    _vnd(line["ThanhTienChuaThue"]),
+                )
+            )
+    pdf.set_font("DejaVu", "", 7)
+    pdf.cell(width, 4, "Đơn giá và thành tiền chưa gồm thuế GTGT.", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(2)
+
     totals = [
         ("Cộng tiền hàng", request["TongTienChuaThue"]),
-        (f"Thuế suất GTGT {request['ThueSuat']}% - Tiền thuế", request["TongTienThue"]),
-        ("Tổng tiền thanh toán", request["TongTien"]),
+        (f"Thuế GTGT {request['ThueSuat']}%", request["TongTienThue"]),
+        ("Tổng thanh toán", request["TongTien"]),
     ]
+    if pdf.will_page_break(17):
+        pdf.add_page()
     for label, value in totals:
-        pdf.set_font("DejaVu", "B", 10)
-        pdf.cell(width - 40, 7, label, align="R")
-        pdf.cell(40, 7, f"{_vnd(value)} đ", align="R", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("DejaVu", "", 10)
+        is_total = label == "Tổng thanh toán"
+        pdf.set_font("DejaVu", "B" if is_total else "", 9 if is_total else 8)
+        pdf.cell(width - 27, 5, label)
+        pdf.cell(27, 5, f"{_vnd(value)} đ", align="R", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.set_font("DejaVu", "", 8)
     pdf.multi_cell(
         width,
-        6,
-        f"Số tiền viết bằng chữ: {request.get('TongTienBangChu', '')}",
+        4,
+        f"Số tiền bằng chữ: {request.get('TongTienBangChu', '')}",
         new_x="LMARGIN",
         new_y="NEXT",
     )
-    pdf.ln(4)
-    pdf.set_font("DejaVu", "", 9)
+    pdf.ln(2)
     if invoice.lookup_code:
-        pdf.cell(width, 6, f"Mã tra cứu: {invoice.lookup_code}", new_x="LMARGIN", new_y="NEXT")
-    pdf.cell(
+        pdf.multi_cell(
+            width, 4, f"Mã tra cứu: {invoice.lookup_code}", new_x="LMARGIN", new_y="NEXT"
+        )
+    pdf.multi_cell(
         width,
-        6,
-        f"Mã tham chiếu: {request.get('MaThamChieu', '')}"
-        f" - Order {request.get('MaOrderHienThi', '')}",
+        4,
+        f"Mã tham chiếu: {request.get('MaThamChieu', '')}",
         new_x="LMARGIN",
         new_y="NEXT",
     )
