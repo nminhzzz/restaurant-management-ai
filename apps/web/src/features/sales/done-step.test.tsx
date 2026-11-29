@@ -27,4 +27,30 @@ describe("DoneStep", () => {
     fireEvent.click(screen.getByRole("button", { name: "Về sơ đồ bàn" }));
     expect(onFinish).toHaveBeenCalled();
   });
+
+  it("starts a new order for the same table only when one is offered", async () => {
+    (apiFetch as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+      SoHoaDon: "88",
+      TongTien: 340000,
+      lines: [],
+    });
+    const onAddMore = vi.fn();
+    const { unmount } = render(
+      <DoneStep
+        orderId={1}
+        change={null}
+        onFinish={vi.fn()}
+        onAddMore={onAddMore}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Thêm món/ }));
+    expect(onAddMore).toHaveBeenCalled();
+    unmount();
+
+    render(<DoneStep orderId={1} change={null} onFinish={vi.fn()} />);
+    await screen.findByText("88");
+    expect(
+      screen.queryByRole("button", { name: /Thêm món/ }),
+    ).not.toBeInTheDocument();
+  });
 });

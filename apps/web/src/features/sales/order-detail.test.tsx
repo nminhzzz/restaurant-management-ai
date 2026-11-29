@@ -125,10 +125,11 @@ describe("OrderDetail", () => {
       screen.queryByRole("button", { name: "Hủy món" }),
     ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Thêm món/ })).toBeDisabled();
-    // FR-SALE-09/22: serving progress stays editable after the bill is settled.
+    // Handoff 2026-11-29: the cashier reads kitchen progress; only the kitchen moves it.
+    expect(screen.getByText("Chờ làm")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Đã xác nhận xong" }),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: /Bắt đầu chế biến|Hoàn thành/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("moves the order to a free table", async () => {

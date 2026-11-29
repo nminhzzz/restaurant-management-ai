@@ -81,11 +81,6 @@ type Hold = {
   ThoiDiemHetHan: string;
 };
 
-const NEXT_STATUS: Record<string, string> = {
-  "Chờ làm": "Đã xác nhận xong",
-  "Đã xác nhận xong": "Đã phục vụ",
-};
-
 async function loadDetail(orderId: number) {
   const [order, dishPage, tickets, tables] = await Promise.all([
     apiFetch<Order>(`/sales/orders/${orderId}`),
@@ -191,21 +186,6 @@ export function OrderDetail({ orderId }: { orderId: number }) {
         ? "Đã gọi thêm thành dòng món mới theo giá và công thức hiện tại."
         : "Đã cập nhật số lượng.",
     );
-  }
-
-  async function advanceStatus(line: OrderLine) {
-    const to = NEXT_STATUS[line.TrangThai];
-    if (!to) return;
-    await action.run(async () => {
-      await apiFetch(
-        `/sales/orders/${orderId}/lines/${line.MaChiTietOrder}/status`,
-        {
-          method: "PATCH",
-          body: { to },
-        },
-      );
-      detail.reload();
-    }, `Đã chuyển sang ${to}.`);
   }
 
   async function confirmCancelLine(reason: string) {
@@ -343,7 +323,6 @@ export function OrderDetail({ orderId }: { orderId: number }) {
       <ul className="divide-y divide-border rounded-container border border-border bg-surface">
         {lines.map((line) => {
           const canEdit = !locked && line.TrangThai === "Chờ làm";
-          const nextStatus = NEXT_STATUS[line.TrangThai];
           return (
             <li
               key={line.MaChiTietOrder}
@@ -420,15 +399,6 @@ export function OrderDetail({ orderId }: { orderId: number }) {
               <StatusBadge status={line.TrangThai} />
 
               <div className="flex gap-1.5">
-                {nextStatus && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => advanceStatus(line)}
-                  >
-                    {nextStatus}
-                  </Button>
-                )}
                 {canEdit && (
                   <Button
                     size="sm"

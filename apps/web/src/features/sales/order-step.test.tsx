@@ -225,6 +225,53 @@ describe("OrderStep", () => {
     );
   });
 
+  it("opens a new order for guests still seated after paying", async () => {
+    const onSent = vi.fn();
+    route({
+      "/sales/orders": { MaOrder: 51, MaOrderHienThi: "ORD-51", rejected: [] },
+    });
+    render(
+      <OrderStep
+        tableId={4}
+        orderId={null}
+        afterOrderId={50}
+        onBack={vi.fn()}
+        onSent={onSent}
+      />,
+    );
+    expect(
+      await screen.findByText("Tạo order mới cho bàn này"),
+    ).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /Phở bò/ }));
+    await vi.waitFor(() =>
+      expect(screen.getByTestId("cart-total")).toHaveTextContent("65.000 ₫"),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Gửi bếp & thanh toán" }),
+    );
+
+    await vi.waitFor(() => expect(onSent).toHaveBeenCalledWith(51, "pay"));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/sales/holds",
+      expect.objectContaining({
+        body: expect.objectContaining({
+          table_id: 4,
+          order_id: null,
+          paid_order_id: 50,
+        }),
+      }),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/sales/orders",
+      expect.objectContaining({
+        body: expect.objectContaining({ MaBan: 4, MaOrderDaThanhToan: 50 }),
+      }),
+    );
+    expect(
+      window.sessionStorage.getItem("sales-selection:after-50"),
+    ).toBeNull();
+  });
+
   it("holds ingredients before sending an order", async () => {
     const onSent = vi.fn();
     route({

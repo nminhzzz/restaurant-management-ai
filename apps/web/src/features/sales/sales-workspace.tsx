@@ -28,6 +28,8 @@ export function SalesWorkspace() {
 
   const tableId = numberParam(params.get("table"));
   const orderId = numberParam(params.get("order"));
+  // Handoff 2026-11-29: a paid order whose guests stay seated and order again.
+  const afterOrderId = numberParam(params.get("after"));
   const requested = (params.get("step") ?? "floor") as SalesStep;
   // A step that lacks what it needs falls back to the floor instead of rendering empty.
   const step: SalesStep =
@@ -41,12 +43,14 @@ export function SalesWorkspace() {
       next: SalesStep,
       table: number | null = tableId,
       order: number | null = orderId,
+      after: number | null = null,
     ) => {
       const query = new URLSearchParams();
       if (next !== "floor") {
         query.set("step", next);
         if (table !== null) query.set("table", String(table));
         if (order !== null) query.set("order", String(order));
+        if (after !== null) query.set("after", String(after));
       }
       const text = query.toString();
       router.replace(text ? `${pathname}?${text}` : pathname);
@@ -83,6 +87,7 @@ export function SalesWorkspace() {
         <FloorStep
           onNewOrder={(table) => go("order", table, null)}
           onAddMore={(order, table) => go("order", table, order)}
+          onAddAfterPaid={(paid, table) => go("order", table, null, paid)}
           onPay={(order, table) => go("pay", table, order)}
         />
       )}
@@ -90,6 +95,7 @@ export function SalesWorkspace() {
         <OrderStep
           tableId={tableId}
           orderId={orderId}
+          afterOrderId={orderId === null ? afterOrderId : null}
           onBack={() => go("floor")}
           onSent={(order, next) =>
             next === "pay" ? go("pay", tableId, order) : go("floor")
@@ -111,6 +117,11 @@ export function SalesWorkspace() {
           orderId={orderId}
           change={change}
           onFinish={() => go("floor")}
+          onAddMore={
+            tableId !== null
+              ? () => go("order", tableId, null, orderId)
+              : undefined
+          }
         />
       )}
     </div>
