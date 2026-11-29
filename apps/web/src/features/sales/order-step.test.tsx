@@ -272,6 +272,46 @@ describe("OrderStep", () => {
     ).toBeNull();
   });
 
+  it("does not offer a price confirmation when the table changed meanwhile", async () => {
+    route();
+    const confirm = vi.spyOn(window, "confirm");
+    const base = fetchMock.getMockImplementation() as (
+      path: string,
+      options?: unknown,
+    ) => Promise<unknown>;
+    fetchMock.mockImplementation((path: string, options?: unknown) =>
+      path === "/sales/orders"
+        ? Promise.reject(
+            new ApiError(
+              422,
+              "BUSINESS_RULE_VIOLATION",
+              "Bàn đã thay đổi. Vui lòng tải lại sơ đồ bàn.",
+            ),
+          )
+        : base(path, options),
+    );
+    render(
+      <OrderStep
+        tableId={4}
+        orderId={null}
+        afterOrderId={50}
+        onBack={vi.fn()}
+        onSent={vi.fn()}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Phở bò/ }));
+    await vi.waitFor(() =>
+      expect(screen.getByTestId("cart-total")).toHaveTextContent("65.000 ₫"),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Gửi bếp & thanh toán" }),
+    );
+
+    expect(await screen.findByText(/Bàn đã thay đổi/)).toBeInTheDocument();
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
   it("holds ingredients before sending an order", async () => {
     const onSent = vi.fn();
     route({

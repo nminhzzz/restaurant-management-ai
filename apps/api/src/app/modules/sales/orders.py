@@ -407,6 +407,7 @@ async def submit_order(
                 selection_code=request_id,
                 table_id=table_id,
                 order_id=None,
+                paid_order_id=int(paid_order_id) if paid_order_id is not None else None,
                 dish_id=int(dish_id),
                 quantity=quantity,
                 note=note,
@@ -681,7 +682,7 @@ async def update_line(
 ) -> OrderLine:
     await ensure_no_open_stocktake(session)
     order = await _lock_order(session, order_id)
-    line = await session.get(OrderLine, line_id)
+    line = await _lock_line(session, line_id)
     if line is None or line.order_id != order_id:
         raise NotFoundError("Dòng món không tồn tại.")
     if request_line_id:
@@ -752,6 +753,17 @@ async def update_line(
     return line
 
 
+async def _lock_line(session: AsyncSession, line_id: int) -> OrderLine | None:
+    return (
+        await session.execute(
+            select(OrderLine)
+            .where(OrderLine.id == line_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+
+
 async def advance_line_status(
     session: AsyncSession,
     order_id: int,
@@ -775,7 +787,7 @@ async def advance_line_status(
     ).scalar_one_or_none()
     if line is None:
         raise NotFoundError("Dòng món không thuộc order này.")
-    if line.status == to_status:
+    if line.status == to_status and to_status in LINE_FORWARD.values():
         return line
     if LINE_FORWARD.get(line.status) != to_status:
         raise BusinessRuleError(f"Không thể chuyển từ {line.status} sang {to_status}.")
@@ -799,12 +811,17 @@ async def cancel_line(
     session: AsyncSession, line_id: int, reason: str, *, actor_id: int | None = None
 ) -> OrderLine:
     await ensure_no_open_stocktake(session)
-    line = await session.get(OrderLine, line_id)
+    found = await session.get(OrderLine, line_id)
+    if found is None:
+        raise NotFoundError("Dòng món không tồn tại.")
+    # Order first, then the line (as update_line does); the status is read under the line
+    # lock so a dish the kitchen has just started is never cancelled with its stock returned.
+    order = await _lock_order(session, found.order_id)
+    line = await _lock_line(session, line_id)
     if line is None:
         raise NotFoundError("Dòng món không tồn tại.")
     if line.status != LINE_WAITING:
         raise BusinessRuleError("Chỉ hủy món ở trạng thái Chờ.")
-    order = await _lock_order(session, line.order_id)
     ensure_order_is_open(order)
     if not reason or not reason.strip():
         raise BusinessRuleError("Cần lý do hủy.")

@@ -189,6 +189,24 @@ async def test_pressing_the_same_step_again_returns_the_current_status(session):
 
 
 @pytest.mark.anyio
+async def test_asking_for_a_status_that_is_not_a_kitchen_step_is_refused(session):
+    d, ing = await _setup_dish_with_stock(session)
+    t = await _table(session)
+    client = await _make_client(session)
+    h, _ = await _headers(session)
+    kitchen, _ = await _headers(session, role="WAREHOUSE", username="bep")
+    oid, lid = await _submit(session, client, h, d, t)
+
+    waiting = await _status(client, kitchen, oid, lid, "Chờ làm")
+    await client.post(
+        f"/api/v1/sales/orders/{oid}/lines/{lid}/cancel", json={"reason": "x"}, headers=h
+    )
+    cancelled = await _status(client, kitchen, oid, lid, "Đã hủy")
+
+    assert (waiting.status_code, cancelled.status_code) == (422, 422)
+
+
+@pytest.mark.anyio
 async def test_cashier_cannot_update_kitchen_progress(session):
     d, ing = await _setup_dish_with_stock(session)
     t = await _table(session)

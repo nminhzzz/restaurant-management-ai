@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 
 from app.modules.catalog.models import DiningTable
 from app.modules.inventory.models import StockMovement
-from app.modules.sales.models import Order
+from app.modules.sales.models import Order, Reservation
 from tests.modules.test_sales_line_lifecycle import (
     _headers,
     _make_client,
@@ -183,3 +183,48 @@ async def test_an_unpaid_order_cannot_be_followed_by_a_new_one(session):
     hold = await _hold(client, headers, dish, table, open_id)
 
     assert hold.status_code == 422
+
+
+async def test_a_send_without_a_client_hold_can_follow_a_paid_order(session):
+    dish, _ = await _setup_dish_with_stock(session, qty=10)
+    table = await _table(session)
+    client = await _make_client(session)
+    headers, _ = await _headers(session)
+    paid_id = await _paid_table(session, client, headers, dish, table)
+
+    sent = await client.post(
+        "/api/v1/sales/orders",
+        json={
+            "MaBan": table.id,
+            "MaOrderDaThanhToan": paid_id,
+            "lines": [{"MaMon": dish.id, "SoLuong": 1}],
+        },
+        headers=headers,
+    )
+
+    assert sent.status_code == 201, sent.text
+    assert await _seated(session, table.id) == ("Đang phục vụ", sent.json()["MaOrder"])
+
+
+async def test_releasing_the_table_drops_a_cart_opened_after_payment(session):
+    dish, _ = await _setup_dish_with_stock(session, qty=10)
+    table = await _table(session)
+    client = await _make_client(session)
+    headers, _ = await _headers(session)
+    paid_id = await _paid_table(session, client, headers, dish, table)
+    hold = await _hold(client, headers, dish, table, paid_id)
+    hold_id = hold.json()["MaGiuCho"]
+
+    released = await client.post(
+        f"/api/v1/sales/tables/{table.id}/release", json={"order_id": paid_id}, headers=headers
+    )
+
+    assert released.status_code == 200, released.text
+    held = (
+        await session.execute(
+            select(Reservation)
+            .where(Reservation.id == hold_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    assert held.status != "Đang giữ"

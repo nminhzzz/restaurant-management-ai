@@ -576,11 +576,13 @@ export function OrderStep({
         rejected = result.rejected;
       } catch (e: unknown) {
         const message = messageOf(e, "");
-        // A changed price/recipe needs the same confirmation as an expired hold.
+        // A changed price/recipe needs the same confirmation as an expired hold. A
+        // changed table is not one: resending cannot help, the floor must be reloaded.
         const needsConfirmation =
-          message.includes("hết hạn") ||
-          message.includes("thay đổi") ||
-          message.includes("Xác nhận dùng giá");
+          !message.includes("Bàn đã thay đổi") &&
+          (message.includes("hết hạn") ||
+            message.includes("thay đổi") ||
+            message.includes("Xác nhận dùng giá"));
         if (
           !needsConfirmation ||
           !window.confirm(

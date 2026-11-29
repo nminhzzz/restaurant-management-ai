@@ -521,11 +521,21 @@ async def release_selection(
 
 
 async def release_active_holds(
-    session: AsyncSession, *, order_id: int | None = None, table_id: int | None = None
+    session: AsyncSession,
+    *,
+    order_id: int | None = None,
+    table_id: int | None = None,
+    unsent_only: bool = False,
 ) -> int:
-    """FR-CAT-18/FR-SALE-13: leaving an order/table must not keep stock reserved."""
+    """FR-CAT-18/FR-SALE-13: leaving an order/table must not keep stock reserved.
+
+    `unsent_only` targets carts for a new order on the table (no order yet), such as one
+    started after payment (handoff 2026-11-29).
+    """
     conditions = [Reservation.status == HOLD_ACTIVE]
-    if order_id is not None:
+    if unsent_only:
+        conditions.append(Reservation.order_id.is_(None))
+    elif order_id is not None:
         conditions.append(Reservation.order_id == order_id)
     if table_id is not None:
         conditions.append(Reservation.table_id == table_id)
