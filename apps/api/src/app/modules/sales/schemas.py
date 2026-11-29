@@ -124,3 +124,9 @@ class EInvoiceBuyerIn(BaseModel):
 
 class EInvoiceIssueIn(BaseModel):
     NguoiMua: EInvoiceBuyerIn | None = None
+
+
+class EInvoiceEmailIn(BaseModel):
+    """Gửi lại email: the address may be corrected; the invoice itself is not re-issued."""
+
+    Email: str = Field(max_length=100)

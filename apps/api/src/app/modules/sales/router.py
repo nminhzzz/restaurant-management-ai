@@ -24,6 +24,7 @@ from app.modules.sales.gateways import sepay
 from app.modules.sales.models import Invoice, KitchenTicket, Order, OrderLine, Reservation
 from app.modules.sales.schemas import (
     AddLinesIn,
+    EInvoiceEmailIn,
     EInvoiceIssueIn,
     HoldCreate,
     HoldOut,
@@ -1004,6 +1005,17 @@ async def check_e_invoice(
     user: Principal = Depends(require_roles(Role.MANAGER, Role.CASHIER)),
 ):
     return await einvoice.check(session, order_id)
+
+
+@router.post("/orders/{order_id}/e-invoice/email")
+async def resend_e_invoice_email(
+    order_id: int,
+    payload: EInvoiceEmailIn,
+    session: AsyncSession = Depends(get_session),
+    user: Principal = Depends(require_roles(Role.MANAGER, Role.CASHIER)),
+):
+    """Gửi lại email: mails the stored PDF of the issued invoice; never issues again."""
+    return await einvoice.resend_email(session, order_id, payload.Email)
 
 
 @router.get("/orders/{order_id}/e-invoice/pdf")

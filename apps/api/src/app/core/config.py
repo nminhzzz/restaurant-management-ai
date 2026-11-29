@@ -124,6 +124,17 @@ class Settings(BaseSettings):
     einvoice_timeout_seconds: float = Field(default=10, gt=0)
     # Simulator only: "ok", "error" (provider refuses) or "timeout" (accepted, reply lost).
     einvoice_simulator_mode: Literal["ok", "error", "timeout"] = "ok"
+    # Mailing the issued PDF to the buyer (handoff 2026-11-29). Gmail for the demo:
+    # smtp.gmail.com, port 587, starttls, the Gmail address and an App Password.
+    # Left empty, issuing still works and the mail is recorded as "Gửi lỗi".
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, gt=0, le=65535)
+    smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+    smtp_username: str = ""
+    smtp_password: str = ""
+    # Sender address; defaults to the username (Gmail rewrites any other address anyway).
+    smtp_from: str = ""
+    smtp_timeout_seconds: float = Field(default=10, gt=0)
 
     # NFR-05 requires one read-only account per role, each granted SELECT on that
     # role's view only — never a single account shared by all three roles.
