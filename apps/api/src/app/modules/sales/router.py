@@ -19,7 +19,15 @@ from app.core.dependencies import Principal, require_roles
 from app.core.errors import NotFoundError, UnauthenticatedError
 from app.modules.catalog.models import Dish, DishPriceVersion
 from app.modules.catalog.schemas import DishPortionOut
-from app.modules.sales import einvoice, floor, orders, payments, portions, reservations
+from app.modules.sales import (
+    einvoice,
+    floor,
+    kitchen,
+    orders,
+    payments,
+    portions,
+    reservations,
+)
 from app.modules.sales.gateways import sepay
 from app.modules.sales.models import Invoice, KitchenTicket, Order, OrderLine, Reservation
 from app.modules.sales.schemas import (
@@ -123,6 +131,7 @@ async def create_hold(
         selection_code=payload.selection_code,
         table_id=payload.table_id,
         order_id=payload.order_id,
+        paid_order_id=payload.paid_order_id,
         dish_id=payload.dish_id,
         quantity=payload.quantity,
         note=payload.note,
@@ -214,6 +223,7 @@ async def create_order(
             "order_type": payload.order_type,
             "lines": [line.model_dump() for line in payload.lines],
             "request_id": payload.request_id,
+            "paid_order_id": payload.paid_order_id,
         },
         actor_id=user.user_id,
         confirm_expired=payload.confirm_expired,
@@ -381,14 +391,26 @@ async def patch_line_status(
     line_id: int,
     payload: dict,
     session: AsyncSession = Depends(get_session),
-    user: Principal = Depends(require_roles(Role.MANAGER, Role.CASHIER)),
+    # Handoff 2026-11-29: cooking progress belongs to the kitchen (WAREHOUSE) and the
+    # Manager; the Cashier only reads it in the order detail.
+    user: Principal = Depends(require_roles(Role.MANAGER, Role.WAREHOUSE)),
 ):
     to_status = payload.get("to") or payload.get("TrangThai")
     if not to_status:
         raise HTTPException(status_code=422, detail="Thiếu TrangThai")
-    line = await orders.advance_line_status(session, line_id, str(to_status))
+    line = await orders.advance_line_status(
+        session, order_id, line_id, str(to_status), actor_id=user.user_id
+    )
     await session.commit()
     return {"MaChiTietOrder": line.id, "TrangThai": line.status}
+
+
+@router.get("/kitchen")
+async def get_kitchen_queue(
+    session: AsyncSession = Depends(get_session),
+    user: Principal = Depends(require_roles(Role.MANAGER, Role.WAREHOUSE)),
+):
+    return {"items": await kitchen.kitchen_queue(session)}
 
 
 @router.post("/orders/{order_id}/lines/{line_id}/cancel")

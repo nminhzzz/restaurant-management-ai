@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.core.database import get_session
 from app.core.security import create_access_token, hash_password
@@ -122,26 +122,127 @@ async def _submit(session, client, headers, dish, table):
     return j["MaOrder"], j["lines"][0]["MaChiTietOrder"]
 
 
+async def _status(client, headers, order_id, line_id, to):
+    return await client.patch(
+        f"/api/v1/sales/orders/{order_id}/lines/{line_id}/status", json={"to": to}, headers=headers
+    )
+
+
 @pytest.mark.anyio
-async def test_status_only_moves_forward(session):
+async def test_kitchen_moves_a_line_waiting_cooking_done_and_logs_it(session):
+    d, ing = await _setup_dish_with_stock(session)
+    t = await _table(session)
+    client = await _make_client(session)
+    h, _ = await _headers(session)
+    kitchen, cook = await _headers(session, role="WAREHOUSE", username="bep")
+    oid, lid = await _submit(session, client, h, d, t)
+
+    skipped = await _status(client, kitchen, oid, lid, "Hoàn thành")
+    assert skipped.status_code == 422
+    for to in ("Đang chế biến", "Hoàn thành"):
+        r = await _status(client, kitchen, oid, lid, to)
+        assert r.status_code == 200, r.text
+        assert r.json()["TrangThai"] == to
+    assert await line_status(session, lid) == "Hoàn thành"
+    back = await _status(client, kitchen, oid, lid, "Chờ làm")
+    assert back.status_code == 422
+
+    logs = (
+        (
+            await session.execute(
+                select(SystemAuditLog).where(SystemAuditLog.action == "KITCHEN_LINE_STATUS")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [(log.user_id, log.before, log.after) for log in logs] == [
+        (cook.id, {"TrangThai": "Chờ làm"}, {"TrangThai": "Đang chế biến"}),
+        (cook.id, {"TrangThai": "Đang chế biến"}, {"TrangThai": "Hoàn thành"}),
+    ]
+
+
+@pytest.mark.anyio
+async def test_pressing_the_same_step_again_returns_the_current_status(session):
+    d, ing = await _setup_dish_with_stock(session)
+    t = await _table(session)
+    client = await _make_client(session)
+    h, _ = await _headers(session)
+    manager, _ = await _headers(session, role="MANAGER", username="ql")
+    oid, lid = await _submit(session, client, h, d, t)
+
+    first = await _status(client, manager, oid, lid, "Đang chế biến")
+    again = await _status(client, manager, oid, lid, "Đang chế biến")
+
+    assert (first.status_code, again.status_code) == (200, 200)
+    assert again.json()["TrangThai"] == "Đang chế biến"
+    logs = (
+        (
+            await session.execute(
+                select(SystemAuditLog).where(SystemAuditLog.action == "KITCHEN_LINE_STATUS")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(logs) == 1
+
+
+@pytest.mark.anyio
+async def test_cashier_cannot_update_kitchen_progress(session):
     d, ing = await _setup_dish_with_stock(session)
     t = await _table(session)
     client = await _make_client(session)
     h, _ = await _headers(session)
     oid, lid = await _submit(session, client, h, d, t)
-    r = await client.patch(
-        f"/api/v1/sales/orders/{oid}/lines/{lid}/status", json={"to": "Đã xác nhận xong"}, headers=h
+
+    r = await _status(client, h, oid, lid, "Đang chế biến")
+
+    assert r.status_code == 403
+    assert await line_status(session, lid) == "Chờ làm"
+
+
+@pytest.mark.anyio
+async def test_a_line_of_another_order_or_a_cancelled_line_is_refused(session):
+    d, ing = await _setup_dish_with_stock(session)
+    t1 = await _table(session, "Bàn 1")
+    t2 = await _table(session, "Bàn 2")
+    client = await _make_client(session)
+    h, _ = await _headers(session)
+    kitchen, _ = await _headers(session, role="WAREHOUSE", username="bep")
+    oid1, lid1 = await _submit(session, client, h, d, t1)
+    oid2, lid2 = await _submit(session, client, h, d, t2)
+    cancelled = await client.post(
+        f"/api/v1/sales/orders/{oid2}/lines/{lid2}/cancel", json={"reason": "đổi ý"}, headers=h
     )
-    assert r.status_code == 200
-    r = await client.patch(
-        f"/api/v1/sales/orders/{oid}/lines/{lid}/status", json={"to": "Đã phục vụ"}, headers=h
+    assert cancelled.status_code == 200
+
+    wrong_order = await _status(client, kitchen, oid2, lid1, "Đang chế biến")
+    on_cancelled = await _status(client, kitchen, oid2, lid2, "Đang chế biến")
+
+    assert (wrong_order.status_code, on_cancelled.status_code) == (404, 422)
+    assert await line_status(session, lid1) == "Chờ làm"
+
+
+@pytest.mark.anyio
+async def test_old_finished_statuses_have_no_next_step(session):
+    d, ing = await _setup_dish_with_stock(session)
+    t = await _table(session)
+    client = await _make_client(session)
+    h, _ = await _headers(session)
+    kitchen, _ = await _headers(session, role="WAREHOUSE", username="bep")
+    oid, lid = await _submit(session, client, h, d, t)
+    await session.execute(
+        text("UPDATE CHI_TIET_ORDER SET TrangThai='Đã phục vụ' WHERE MaChiTietOrder=:id"),
+        {"id": lid},
     )
-    assert r.status_code == 200
-    assert await line_status(session, lid) == "Đã phục vụ"
-    r = await client.patch(
-        f"/api/v1/sales/orders/{oid}/lines/{lid}/status", json={"to": "Chờ làm"}, headers=h
-    )
-    assert r.status_code == 422
+    await session.commit()
+
+    for to in ("Đang chế biến", "Hoàn thành"):
+        r = await _status(client, kitchen, oid, lid, to)
+        assert r.status_code == 422
+    queue = await client.get("/api/v1/sales/kitchen", headers=kitchen)
+    assert queue.json()["items"] == []
 
 
 @pytest.mark.anyio
@@ -167,9 +268,9 @@ async def test_confirmed_line_cannot_cancel(session):
     client = await _make_client(session)
     h, _ = await _headers(session)
     oid, lid = await _submit(session, client, h, d, t)
-    await client.patch(
-        f"/api/v1/sales/orders/{oid}/lines/{lid}/status", json={"to": "Đã xác nhận xong"}, headers=h
-    )
+    kitchen, _ = await _headers(session, role="WAREHOUSE", username="bep")
+    started = await _status(client, kitchen, oid, lid, "Đang chế biến")
+    assert started.status_code == 200
     r = await client.post(
         f"/api/v1/sales/orders/{oid}/lines/{lid}/cancel", json={"reason": "x"}, headers=h
     )
@@ -709,3 +810,83 @@ async def test_reseating_leaves_the_old_table_with_its_new_party(session):
     state = {row.id: (row.status, row.current_order_id) for row in rows}
     assert state[t.id] == ("Đang phục vụ", second)
     assert state[t2.id] == ("Đang phục vụ", first)
+
+
+@pytest.mark.anyio
+async def test_kitchen_queue_lists_sent_orders_oldest_first_without_the_cart(session):
+    d, ing = await _setup_dish_with_stock(session, qty=10)
+    t1 = await _table(session, "Bàn 1")
+    t2 = await _table(session, "Bàn 2")
+    t3 = await _table(session, "Bàn 3")
+    client = await _make_client(session)
+    h, _ = await _headers(session)
+    kitchen, _ = await _headers(session, role="WAREHOUSE", username="bep")
+    oid1, lid1 = await _submit(session, client, h, d, t1)
+    oid2, lid2 = await _submit(session, client, h, d, t2)
+    held = await client.post(
+        "/api/v1/sales/holds", json={"table_id": t3.id, "dish_id": d.id, "quantity": 1}, headers=h
+    )
+    assert held.status_code == 201, held.text
+
+    queue = await client.get("/api/v1/sales/kitchen", headers=kitchen)
+
+    assert queue.status_code == 200
+    items = queue.json()["items"]
+    assert [(o["MaOrder"], o["TenBan"]) for o in items] == [(oid1, "Bàn 1"), (oid2, "Bàn 2")]
+    assert items[0]["lines"][0] | {"ThoiDiemGui": None} == {
+        "MaChiTietOrder": lid1,
+        "MaMon": d.id,
+        "TenMon": "Món",
+        "SoLuong": 1,
+        "GhiChu": None,
+        "ThoiDiemGui": None,
+        "TrangThai": "Chờ làm",
+    }
+    assert items[0]["MaOrderHienThi"]
+
+    for to in ("Đang chế biến", "Hoàn thành"):
+        await _status(client, kitchen, oid1, lid1, to)
+    after = (await client.get("/api/v1/sales/kitchen", headers=kitchen)).json()["items"]
+    assert [o["MaOrder"] for o in after] == [oid2]
+    cashier = await client.get("/api/v1/sales/kitchen", headers=h)
+    assert cashier.status_code == 403
+
+
+@pytest.mark.anyio
+async def test_kitchen_queue_keeps_finished_and_cancelled_lines_of_a_pending_order(session):
+    d, ing = await _setup_dish_with_stock(session, qty=10)
+    t = await _table(session)
+    client = await _make_client(session)
+    h, _ = await _headers(session)
+    kitchen, _ = await _headers(session, role="WAREHOUSE", username="bep")
+    r = await client.post(
+        "/api/v1/sales/orders",
+        json={
+            "MaBan": t.id,
+            "lines": [
+                {"MaMon": d.id, "SoLuong": 1},
+                {"MaMon": d.id, "SoLuong": 3, "GhiChu": "ít cay"},
+                {"MaMon": d.id, "SoLuong": 1},
+            ],
+        },
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    oid = r.json()["MaOrder"]
+    done, pending, dropped = (line["MaChiTietOrder"] for line in r.json()["lines"])
+    for to in ("Đang chế biến", "Hoàn thành"):
+        await _status(client, kitchen, oid, done, to)
+    await client.post(
+        f"/api/v1/sales/orders/{oid}/lines/{dropped}/cancel", json={"reason": "x"}, headers=h
+    )
+
+    items = (await client.get("/api/v1/sales/kitchen", headers=kitchen)).json()["items"]
+
+    assert [
+        (line["MaChiTietOrder"], line["SoLuong"], line["GhiChu"], line["TrangThai"])
+        for line in items[0]["lines"]
+    ] == [
+        (done, 1, None, "Hoàn thành"),
+        (pending, 3, "ít cay", "Chờ làm"),
+        (dropped, 1, None, "Đã hủy"),
+    ]

@@ -33,9 +33,13 @@ from app.shared.enums import StockMovementType
 
 OPEN_ORDER_STATUSES: frozenset[str] = frozenset({"Đang mở"})
 LINE_WAITING = "Chờ làm"
-LINE_CONFIRMED = "Đã xác nhận xong"
-LINE_SERVED = "Đã phục vụ"
+LINE_COOKING = "Đang chế biến"
+LINE_DONE = "Hoàn thành"
 LINE_CANCELLED = "Đã hủy"
+# Handoff 2026-11-29: rows written by the old "confirmed -> served" flow count as done and
+# never return to the kitchen queue.
+LEGACY_DONE_STATUSES: frozenset[str] = frozenset({"Đã xác nhận xong", "Đã phục vụ"})
+KITCHEN_ACTIVE_STATUSES: tuple[str, ...] = (LINE_WAITING, LINE_COOKING)
 
 
 async def list_summaries(session: AsyncSession, found: list[Order]) -> list[dict[str, object]]:
@@ -86,7 +90,7 @@ async def list_summaries(session: AsyncSession, found: list[Order]) -> list[dict
     ]
 
 
-LINE_FORWARD = {LINE_WAITING: LINE_CONFIRMED, LINE_CONFIRMED: LINE_SERVED}
+LINE_FORWARD = {LINE_WAITING: LINE_COOKING, LINE_COOKING: LINE_DONE}
 
 
 def ensure_order_is_open(order: Order) -> None:
@@ -346,6 +350,7 @@ async def submit_order(
     table_id = payload.get("table_id")
     lines_in: list[dict] = payload.get("lines") or []
     request_id = payload.get("request_id")
+    paid_order_id = payload.get("paid_order_id")
 
     if request_id:
         existing = await _existing_submission(session, str(request_id))
@@ -354,7 +359,9 @@ async def submit_order(
 
     if order_type == "Mang về":
         table_id = None
-    elif table_id is not None:
+    if paid_order_id is not None and table_id is None:
+        raise BusinessRuleError("Thêm món sau thanh toán cần bàn của order đã thanh toán.")
+    if table_id is not None:
         table = (
             await session.execute(
                 select(DiningTable)
@@ -365,7 +372,11 @@ async def submit_order(
         ).scalar_one_or_none()
         if table is None or table.is_deleted:
             raise BusinessRuleError("Bàn không tồn tại.")
-        if table.status != "Trống" or table.current_order_id is not None:
+        if paid_order_id is not None:
+            # Re-checked under the table lock: of two carts opened from the same paid
+            # order, the second send finds the table already serving the first new order.
+            await reservations.ensure_reorder_target(session, table, int(paid_order_id))
+        elif table.status != "Trống" or table.current_order_id is not None:
             raise BusinessRuleError("Bàn đang phục vụ. Hãy giải phóng bàn trước khi mở order mới.")
 
     # Validate the whole submission before writing anything (FR-SALE-03/NFR-07).
@@ -741,13 +752,45 @@ async def update_line(
     return line
 
 
-async def advance_line_status(session: AsyncSession, line_id: int, to_status: str) -> OrderLine:
-    line = await session.get(OrderLine, line_id)
+async def advance_line_status(
+    session: AsyncSession,
+    order_id: int,
+    line_id: int,
+    to_status: str,
+    *,
+    actor_id: int | None = None,
+) -> OrderLine:
+    """Kitchen progress of one sent line; it never touches stock, money or the order.
+
+    The row lock serialises two screens pressing at once: the second one sees the new
+    status and gets it back unchanged when it asked for the same step.
+    """
+    line = (
+        await session.execute(
+            select(OrderLine)
+            .where(OrderLine.id == line_id, OrderLine.order_id == order_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
     if line is None:
-        raise NotFoundError("Dòng món không tồn tại.")
+        raise NotFoundError("Dòng món không thuộc order này.")
+    if line.status == to_status:
+        return line
     if LINE_FORWARD.get(line.status) != to_status:
         raise BusinessRuleError(f"Không thể chuyển từ {line.status} sang {to_status}.")
+    before = line.status
     line.status = to_status
+    session.add(
+        SystemAuditLog(
+            user_id=actor_id,
+            action="KITCHEN_LINE_STATUS",
+            target_entity="CHI_TIET_ORDER",
+            target_id=str(line.id),
+            before={"TrangThai": before},
+            after={"TrangThai": to_status},
+        )
+    )
     await session.flush()
     return line
 

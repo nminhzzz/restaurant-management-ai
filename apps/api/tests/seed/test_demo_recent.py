@@ -47,7 +47,7 @@ async def test_only_past_waiting_lines_of_closed_orders_are_marked_served(sessio
     statuses = dict((await session.execute(select(OrderLine.id, OrderLine.status))).tuples().all())
     assert settled == 1
     assert statuses == {
-        past: "Đã phục vụ",
+        past: "Hoàn thành",
         later: "Chờ làm",
         still_open: "Chờ làm",
         cancelled: "Đã hủy",

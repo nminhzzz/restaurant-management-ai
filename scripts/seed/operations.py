@@ -382,8 +382,10 @@ async def _place_order(
                     # The kitchen cooks and serves before the guest pays: a finished order
                     # must not keep dishes waiting, which would also block every stocktake.
                     for line in result["lines"]:
-                        for status in (orders_service.LINE_CONFIRMED, orders_service.LINE_SERVED):
-                            await orders_service.advance_line_status(session, line.id, status)
+                        for status in (orders_service.LINE_COOKING, orders_service.LINE_DONE):
+                            await orders_service.advance_line_status(
+                                session, order.id, line.id, status, actor_id=ids.manager_id
+                            )
                     if roll < CANCELLED_ORDER_RATIO + CASH_PAYMENT_RATIO:
                         await payments_service.pay_cash(session, order.id, actor_id=ids.manager_id)
                     else:

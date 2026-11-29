@@ -47,7 +47,7 @@ async def test_seed_reaches_requested_order_count_and_reports_attempts(session, 
     assert await session.scalar(select(func.count()).select_from(Order)) == 40
     assert "Đang mở" not in set(await session.scalars(select(Order.status)))
     # A finished order has its dishes served or cancelled, never still waiting in the kitchen.
-    assert set(await session.scalars(select(OrderLine.status))) <= {"Đã phục vụ", "Đã hủy"}
+    assert set(await session.scalars(select(OrderLine.status))) <= {"Hoàn thành", "Đã hủy"}
     # Every row carries the simulated moment it describes, not the time the generator ran.
     assert await session.scalar(select(func.max(StockMovement.occurred_at))) < config.now
     assert await session.scalar(select(func.max(PaymentTransaction.created_at))) < config.now
