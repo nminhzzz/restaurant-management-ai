@@ -280,6 +280,26 @@ async def test_waiting_line_cancel_returns_stock(session):
 
 
 @pytest.mark.anyio
+async def test_cancelling_a_line_through_another_order_changes_nothing(session):
+    d, ing = await _setup_dish_with_stock(session, qty=10)
+    t1 = await _table(session, "Bàn 1")
+    t2 = await _table(session, "Bàn 2")
+    client = await _make_client(session)
+    h, _ = await _headers(session)
+    oid1, lid1 = await _submit(session, client, h, d, t1)
+    oid2, _ = await _submit(session, client, h, d, t2)
+    before = await ingredient_total(session, d)
+
+    r = await client.post(
+        f"/api/v1/sales/orders/{oid2}/lines/{lid1}/cancel", json={"reason": "nhầm"}, headers=h
+    )
+
+    assert r.status_code == 404
+    assert await line_status(session, lid1) == "Chờ làm"
+    assert await ingredient_total(session, d) == before
+
+
+@pytest.mark.anyio
 async def test_confirmed_line_cannot_cancel(session):
     d, ing = await _setup_dish_with_stock(session)
     t = await _table(session)

@@ -422,7 +422,9 @@ async def cancel_order_line(
     user: Principal = Depends(require_roles(Role.MANAGER, Role.CASHIER)),
 ):
     reason = payload.get("reason") or payload.get("LyDo") or ""
-    await orders.cancel_line(session, line_id, str(reason), actor_id=user.user_id)
+    await orders.cancel_line(
+        session, line_id, str(reason), order_id=order_id, actor_id=user.user_id
+    )
     await session.commit()
     return {"ok": True}
 

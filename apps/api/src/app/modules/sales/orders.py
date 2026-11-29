@@ -808,12 +808,19 @@ async def advance_line_status(
 
 
 async def cancel_line(
-    session: AsyncSession, line_id: int, reason: str, *, actor_id: int | None = None
+    session: AsyncSession,
+    line_id: int,
+    reason: str,
+    *,
+    order_id: int | None = None,
+    actor_id: int | None = None,
 ) -> OrderLine:
     await ensure_no_open_stocktake(session)
     found = await session.get(OrderLine, line_id)
     if found is None:
         raise NotFoundError("Dòng món không tồn tại.")
+    if order_id is not None and found.order_id != order_id:
+        raise NotFoundError("Dòng món không thuộc order này.")
     # Order first, then the line (as update_line does); the status is read under the line
     # lock so a dish the kitchen has just started is never cancelled with its stock returned.
     order = await _lock_order(session, found.order_id)
