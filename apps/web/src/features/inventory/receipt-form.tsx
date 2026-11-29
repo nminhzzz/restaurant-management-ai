@@ -204,9 +204,9 @@ export function ReceiptForm({
         {lines.map((line, index) => (
           <div
             key={line.key}
-            className="grid grid-cols-2 gap-2 rounded-container border border-border p-3 sm:grid-cols-6"
+            className="grid grid-cols-2 items-end gap-2 rounded-container border border-border p-3 sm:grid-cols-12"
           >
-            <div className="col-span-2 sm:col-span-2">
+            <div className="col-span-2 sm:col-span-4">
               <FormField id={`${formId}-ing-${line.key}`} label="Nguyên liệu">
                 <Select
                   value={line.ingredientId}
@@ -230,63 +230,69 @@ export function ReceiptForm({
                 </Select>
               </FormField>
             </div>
-            <FormField
-              id={`${formId}-qty-${line.key}`}
-              label={unitOf(line) ? `Số lượng (${unitOf(line)})` : "Số lượng"}
-            >
-              <Input
-                id={`${formId}-qty-${line.key}`}
-                type="number"
-                inputMode="decimal"
-                min={0}
-                value={line.quantity}
-                onChange={(e) => editQuantity(line, e.target.value)}
-              />
-            </FormField>
-            <FormField
-              id={`${formId}-price-${line.key}`}
-              label={
-                unitOf(line) ? `Đơn giá (đ/${unitOf(line)})` : "Đơn giá (đ)"
-              }
-            >
-              <Input
-                id={`${formId}-price-${line.key}`}
-                type="number"
-                inputMode="decimal"
-                min={0}
-                value={line.unitPrice}
-                onChange={(e) =>
-                  updateLine(line.key, {
-                    unitPrice: e.target.value,
-                    total: computeTotal(line.quantity, e.target.value),
-                    anchor: "price",
-                  })
-                }
-              />
-            </FormField>
-            <div className="col-span-2 flex items-end gap-2 sm:col-span-2">
+            <div className="sm:col-span-2">
               <FormField
-                id={`${formId}-total-${line.key}`}
-                label="Thành tiền (đ)"
+                id={`${formId}-qty-${line.key}`}
+                label={unitOf(line) ? `Số lượng (${unitOf(line)})` : "Số lượng"}
               >
                 <Input
-                  id={`${formId}-total-${line.key}`}
+                  id={`${formId}-qty-${line.key}`}
                   type="number"
                   inputMode="decimal"
                   min={0}
-                  value={line.total}
+                  value={line.quantity}
+                  onChange={(e) => editQuantity(line, e.target.value)}
+                />
+              </FormField>
+            </div>
+            <div className="sm:col-span-3">
+              <FormField
+                id={`${formId}-price-${line.key}`}
+                label={
+                  unitOf(line) ? `Đơn giá (đ/${unitOf(line)})` : "Đơn giá (đ)"
+                }
+              >
+                <Input
+                  id={`${formId}-price-${line.key}`}
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  value={line.unitPrice}
                   onChange={(e) =>
                     updateLine(line.key, {
-                      total: e.target.value,
-                      unitPrice: computeUnitPrice(
-                        line.quantity,
-                        e.target.value,
-                      ),
-                      anchor: "total",
+                      unitPrice: e.target.value,
+                      total: computeTotal(line.quantity, e.target.value),
+                      anchor: "price",
                     })
                   }
                 />
               </FormField>
+            </div>
+            <div className="col-span-2 flex items-end gap-2 sm:col-span-3">
+              <div className="min-w-0 flex-1">
+                <FormField
+                  id={`${formId}-total-${line.key}`}
+                  label="Thành tiền (đ)"
+                >
+                  <Input
+                    id={`${formId}-total-${line.key}`}
+                    type="number"
+                    inputMode="decimal"
+                    min={0}
+                    value={line.total}
+                    onChange={(e) =>
+                      updateLine(line.key, {
+                        total: e.target.value,
+                        unitPrice: computeUnitPrice(
+                          line.quantity,
+                          e.target.value,
+                        ),
+                        anchor: "total",
+                      })
+                    }
+                  />
+                </FormField>
+              </div>
               <Button
                 type="button"
                 variant="ghost"
