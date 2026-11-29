@@ -34,6 +34,10 @@ const TONES: Record<string, StatusTone> = {
   "Đã phát hành": "success",
   "Phát hành lỗi": "danger",
   "Chưa rõ kết quả": "warning",
+  // Mailing the e-invoice PDF (handoff 2026-11-29).
+  "Đang gửi": "primary",
+  "Đã gửi": "success",
+  "Gửi lỗi": "danger",
 };
 
 export function statusTone(status: string | null | undefined): StatusTone {
