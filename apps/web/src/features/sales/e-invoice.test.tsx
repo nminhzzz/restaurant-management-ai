@@ -91,7 +91,7 @@ describe("EInvoicePanel", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("sends only the buyer fields the cashier filled in", async () => {
+  it("keeps the popup short for retail and sends just the email", async () => {
     fetchMock.mockImplementation(
       (path: string, options?: { method?: string }) =>
         Promise.resolve(options?.method === "POST" ? issued : state({})),
@@ -102,20 +102,104 @@ describe("EInvoicePanel", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Phát hành hóa đơn điện tử" }),
     );
-    fireEvent.change(screen.getByLabelText("Tên đơn vị"), {
-      target: { value: "Công ty A" },
-    });
-    fireEvent.change(screen.getByLabelText("Mã số thuế"), {
-      target: { value: "0101234567" },
+    expect(screen.queryByLabelText("Mã số thuế")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Email nhận hóa đơn/), {
+      target: { value: " khach@example.com " },
     });
     fireEvent.click(screen.getByRole("button", { name: "Xác nhận phát hành" }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith("/sales/orders/7/e-invoice", {
         method: "POST",
-        body: { NguoiMua: { TenDonVi: "Công ty A", MaSoThue: "0101234567" } },
+        body: { NguoiMua: { Email: "khach@example.com" } },
       }),
     );
+  });
+
+  it("asks for the company name, tax code and address before issuing", async () => {
+    fetchMock.mockImplementation(
+      (path: string, options?: { method?: string }) =>
+        Promise.resolve(options?.method === "POST" ? issued : state({})),
+    );
+    render(<EInvoicePanel orderId={7} autoOpen />);
+
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "Xuất hóa đơn cho công ty" }),
+    );
+    const confirm = screen.getByRole("button", { name: "Xác nhận phát hành" });
+    fireEvent.change(screen.getByLabelText("Tên công ty"), {
+      target: { value: "Công ty A" },
+    });
+    fireEvent.change(screen.getByLabelText("Mã số thuế"), {
+      target: { value: "0101234567" },
+    });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Địa chỉ công ty"), {
+      target: { value: "1 Tràng Tiền, Hà Nội" },
+    });
+    fireEvent.click(confirm);
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/sales/orders/7/e-invoice", {
+        method: "POST",
+        body: {
+          NguoiMua: {
+            TenDonVi: "Công ty A",
+            MaSoThue: "0101234567",
+            DiaChi: "1 Tràng Tiền, Hà Nội",
+          },
+        },
+      }),
+    );
+  });
+
+  it("resends the same invoice to a corrected address after a mail failure", async () => {
+    const failedMail = {
+      ...issued,
+      Email: {
+        DiaChi: "ke-toan@exmaple.con",
+        TrangThai: "Gửi lỗi",
+        Loi: "Máy chủ email từ chối địa chỉ người nhận.",
+        ThoiDiemGui: null,
+        SoLanGui: 1,
+      },
+    };
+    const sentMail = {
+      ...issued,
+      Email: {
+        DiaChi: "ketoan@example.com",
+        TrangThai: "Đã gửi",
+        Loi: null,
+        ThoiDiemGui: "2026-11-29T12:00:00",
+        SoLanGui: 2,
+      },
+    };
+    fetchMock.mockResolvedValueOnce(failedMail);
+    fetchMock.mockResolvedValueOnce(sentMail);
+    render(<EInvoicePanel orderId={7} autoOpen />);
+
+    expect(
+      await screen.findByText("Máy chủ email từ chối địa chỉ người nhận."),
+    ).toBeInTheDocument();
+    // Still issued and printable while the mail failed.
+    expect(
+      screen.getByRole("button", { name: "In hóa đơn" }),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Gửi PDF tới địa chỉ"), {
+      target: { value: "ketoan@example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Gửi lại email" }));
+
+    expect(await screen.findByText("Đã gửi")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/sales/orders/7/e-invoice/email", {
+      method: "POST",
+      body: { Email: "ketoan@example.com" },
+    });
+    expect(
+      fetchMock.mock.calls.filter(
+        ([path]) => path === "/sales/orders/7/e-invoice",
+      ),
+    ).toHaveLength(1);
   });
 
   it("opens the issued PDF in a new tab, the same file on every print", async () => {
@@ -167,5 +251,33 @@ describe("EInvoicePanel", () => {
       "/sales/orders/7/e-invoice/check",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+
+  it("mails an invoice issued without email when the guest asks later", async () => {
+    fetchMock.mockResolvedValueOnce(issued);
+    fetchMock.mockResolvedValueOnce({
+      ...issued,
+      Email: {
+        DiaChi: "khach@example.com",
+        TrangThai: "Đã gửi",
+        Loi: null,
+        ThoiDiemGui: "2026-11-29T12:00:00",
+        SoLanGui: 1,
+      },
+    });
+    render(<EInvoicePanel orderId={7} />);
+
+    const send = await screen.findByRole("button", { name: "Gửi qua email" });
+    expect(send).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Gửi PDF tới địa chỉ"), {
+      target: { value: "khach@example.com" },
+    });
+    fireEvent.click(send);
+
+    expect(await screen.findByText("Đã gửi")).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/sales/orders/7/e-invoice/email", {
+      method: "POST",
+      body: { Email: "khach@example.com" },
+    });
   });
 });

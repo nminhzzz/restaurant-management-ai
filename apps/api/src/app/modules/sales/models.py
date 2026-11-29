@@ -337,6 +337,15 @@ class ElectronicInvoice(Base):
         "NoiDungPdf", LargeBinary().with_variant(mysql.MEDIUMBLOB(), "mysql")
     )
     attempts: Mapped[int] = mapped_column("SoLanGui", Integer, nullable=False, default=0)
+    # Mailing the stored PDF to the buyer (handoff 2026-11-29). Tracked apart from
+    # `TrangThai`: a mail failure never changes an issued invoice.
+    email_to: Mapped[str | None] = mapped_column("EmailNhan", String(100))
+    email_status: Mapped[str | None] = mapped_column("TrangThaiEmail", String(20))
+    email_attempts: Mapped[int] = mapped_column(
+        "SoLanGuiEmail", Integer, nullable=False, default=0, server_default="0"
+    )
+    email_error: Mapped[str | None] = mapped_column("LoiGuiEmail", String(500))
+    email_sent_at: Mapped[datetime | None] = mapped_column("ThoiDiemGuiEmail", DateTime3)
     issued_by: Mapped[int | None] = mapped_column(
         "NguoiPhatHanh",
         BigInteger,

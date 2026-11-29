@@ -1,6 +1,6 @@
 "use client";
 
-import { FileText, RefreshCw, Send } from "lucide-react";
+import { FileText, Mail, RefreshCw, Send } from "lucide-react";
 import { useCallback, useState } from "react";
 
 import { StatusBadge } from "@/components/page-states";
@@ -36,6 +36,14 @@ type Buyer = {
   Email?: string | null;
 };
 
+type MailState = {
+  DiaChi: string;
+  TrangThai: string | null;
+  Loi: string | null;
+  ThoiDiemGui: string | null;
+  SoLanGui: number;
+};
+
 export type EInvoice = {
   TrangThai: string;
   ThuNghiem: boolean;
@@ -46,6 +54,7 @@ export type EInvoice = {
   MaTraCuu: string | null;
   Loi: string | null;
   CoPdf: boolean;
+  Email?: MailState | null;
   NoiDung?: {
     NguoiBan?: { Ten?: string | null; MaSoThue?: string | null } | null;
     NguoiMua?: Buyer | null;
@@ -57,12 +66,12 @@ export type EInvoice = {
   };
 };
 
-const BUYER_FIELDS: [keyof Buyer, string][] = [
-  ["HoTen", "Họ tên người mua"],
-  ["TenDonVi", "Tên đơn vị"],
+type Company = { TenDonVi: string; MaSoThue: string; DiaChi: string };
+
+const COMPANY_FIELDS: [keyof Company, string][] = [
+  ["TenDonVi", "Tên công ty"],
   ["MaSoThue", "Mã số thuế"],
-  ["DiaChi", "Địa chỉ"],
-  ["Email", "Email nhận hóa đơn"],
+  ["DiaChi", "Địa chỉ công ty"],
 ];
 
 function messageOf(error: unknown, fallback: string): string {
@@ -71,7 +80,9 @@ function messageOf(error: unknown, fallback: string): string {
 
 /**
  * Handoff 2026-11-28: the paid order's electronic invoice. Opening the popup sends
- * nothing; "Xác nhận phát hành" does. Once issued, In hóa đơn opens the provider's PDF of
+ * nothing; "Xác nhận phát hành" does. Retail is the default; company details sit behind
+ * "Xuất hóa đơn cho công ty". An email (optional for both) gets the stored PDF once issued,
+ * and "Gửi lại email" mails that same invoice again after a failure. Once issued, In hóa đơn opens the provider's PDF of
  * that same invoice in a new tab, every time.
  */
 export function EInvoicePanel({
@@ -93,7 +104,17 @@ export function EInvoicePanel({
   const [busy, setBusy] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [autoDismissed, setAutoDismissed] = useState(false);
-  const [buyer, setBuyer] = useState<Buyer>({});
+  const [email, setEmail] = useState("");
+  const [forCompany, setForCompany] = useState(false);
+  const [company, setCompany] = useState<Company>({
+    TenDonVi: "",
+    MaSoThue: "",
+    DiaChi: "",
+  });
+  // Corrected address for "Gửi lại email"; null until the cashier edits it.
+  const [resendTo, setResendTo] = useState<string | null>(null);
+  const companyIncomplete =
+    forCompany && COMPANY_FIELDS.some(([key]) => !company[key].trim());
   // Right after payment the popup opens by itself until it is closed once.
   const open =
     manualOpen ||
@@ -103,7 +124,7 @@ export function EInvoicePanel({
     if (!next) setAutoDismissed(true);
   }
 
-  async function act(path: string, body?: unknown) {
+  async function act(path: string, body?: unknown): Promise<boolean> {
     setError(null);
     setBusy(true);
     try {
@@ -113,20 +134,34 @@ export function EInvoicePanel({
       });
       setLatest(next);
       if (next.TrangThai !== "Chưa phát hành") setOpen(false);
+      return true;
     } catch (e: unknown) {
       setError(messageOf(e, "Không gửi được yêu cầu phát hành."));
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
   const issue = () => {
-    const filled = Object.fromEntries(
-      Object.entries(buyer).filter(([, value]) => String(value ?? "").trim()),
-    );
+    const buyer: Buyer = forCompany
+      ? {
+          TenDonVi: company.TenDonVi.trim(),
+          MaSoThue: company.MaSoThue.trim(),
+          DiaChi: company.DiaChi.trim(),
+        }
+      : {};
+    if (email.trim()) buyer.Email = email.trim();
     return act(`/sales/orders/${orderId}/e-invoice`, {
-      NguoiMua: Object.keys(filled).length > 0 ? filled : null,
+      NguoiMua: Object.keys(buyer).length > 0 ? buyer : null,
     });
+  };
+  const resendEmail = async (address: string) => {
+    // Keep a typed address if the request itself failed, so it can be sent again.
+    if (
+      await act(`/sales/orders/${orderId}/e-invoice/email`, { Email: address })
+    )
+      setResendTo(null);
   };
   const retry = () => act(`/sales/orders/${orderId}/e-invoice`);
   const check = () => act(`/sales/orders/${orderId}/e-invoice/check`);
@@ -174,6 +209,7 @@ export function EInvoicePanel({
   if (!data) return null;
 
   const status = data.TrangThai;
+  const mailTo = resendTo ?? data.Email?.DiaChi ?? "";
   const content = data.NoiDung ?? {};
   return (
     <section
@@ -213,6 +249,48 @@ export function EInvoicePanel({
             </>
           )}
         </dl>
+      )}
+      {status === "Đã phát hành" && (
+        <div className="space-y-2 rounded-control bg-surface-sunken p-3 text-sm">
+          {data.Email && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                Email: <span className="font-mono">{data.Email.DiaChi}</span>
+              </span>
+              {data.Email.TrangThai && (
+                <StatusBadge status={data.Email.TrangThai} />
+              )}
+            </div>
+          )}
+          {data.Email?.TrangThai === "Gửi lỗi" && data.Email.Loi && (
+            <p className="text-danger-fg">{data.Email.Loi}</p>
+          )}
+          {/* Also after a send to a mistyped address, or when the guest asks later. */}
+          {data.Email?.TrangThai !== "Đang gửi" && (
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="grid min-w-48 flex-1 gap-1">
+                <Label htmlFor="einvoice-resend">Gửi PDF tới địa chỉ</Label>
+                <Input
+                  id="einvoice-resend"
+                  type="email"
+                  value={mailTo}
+                  onChange={(e) => setResendTo(e.target.value)}
+                />
+              </div>
+              <Button
+                size="sm"
+                variant={
+                  data.Email?.TrangThai === "Gửi lỗi" ? "primary" : "secondary"
+                }
+                onClick={() => resendEmail(mailTo.trim())}
+                disabled={busy || !mailTo.trim()}
+              >
+                <Mail />
+                {data.Email ? "Gửi lại email" : "Gửi qua email"}
+              </Button>
+            </div>
+          )}
+        </div>
       )}
       {data.Loi && status !== "Đã phát hành" && (
         <p className="text-sm text-danger-fg">{data.Loi}</p>
@@ -290,26 +368,47 @@ export function EInvoicePanel({
               {formatVnd(Number(content.TongTien ?? 0))}
             </dd>
           </dl>
-          <fieldset className="grid gap-2">
-            <legend className="mb-1 text-sm font-semibold">
-              Người mua (để trống nếu khách lẻ không lấy hóa đơn)
-            </legend>
-            {BUYER_FIELDS.map(([key, label]) => (
-              <div key={key} className="grid gap-1">
-                <Label htmlFor={`einvoice-${key}`}>{label}</Label>
-                <Input
-                  id={`einvoice-${key}`}
-                  value={String(buyer[key] ?? "")}
-                  onChange={(e) =>
-                    setBuyer((previous) => ({
-                      ...previous,
-                      [key]: e.target.value,
-                    }))
-                  }
-                />
-              </div>
-            ))}
-          </fieldset>
+          <div className="grid gap-1">
+            <Label htmlFor="einvoice-Email">
+              Email nhận hóa đơn (không bắt buộc)
+            </Label>
+            <Input
+              id="einvoice-Email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </div>
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            <input
+              type="checkbox"
+              className="size-4 accent-primary"
+              checked={forCompany}
+              onChange={(e) => setForCompany(e.target.checked)}
+            />
+            Xuất hóa đơn cho công ty
+          </label>
+          {forCompany && (
+            <fieldset className="grid gap-2">
+              <legend className="sr-only">Thông tin công ty</legend>
+              {COMPANY_FIELDS.map(([key, label]) => (
+                <div key={key} className="grid gap-1">
+                  <Label htmlFor={`einvoice-${key}`}>{label}</Label>
+                  <Input
+                    id={`einvoice-${key}`}
+                    required
+                    value={company[key]}
+                    onChange={(e) =>
+                      setCompany((previous) => ({
+                        ...previous,
+                        [key]: e.target.value,
+                      }))
+                    }
+                  />
+                </div>
+              ))}
+            </fieldset>
+          )}
           {error && (
             <p role="alert" className="text-sm text-danger-fg">
               {error}
@@ -319,7 +418,7 @@ export function EInvoicePanel({
             <Button variant="secondary" onClick={() => setOpen(false)}>
               Để sau
             </Button>
-            <Button onClick={issue} disabled={busy}>
+            <Button onClick={issue} disabled={busy || companyIncomplete}>
               Xác nhận phát hành
             </Button>
           </DialogFooter>

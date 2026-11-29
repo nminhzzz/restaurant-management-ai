@@ -5,6 +5,10 @@ popup; one `HOA_DON_DIEN_TU` row with a fixed reference is committed as "Chờ p
 before the provider is called. The reply is stored on that row, a lost reply is looked up
 by the reference before anything is sent again, and the provider's PDF is kept so a
 reprint opens exactly what was issued. An issuing failure never touches the payment.
+
+When the buyer gave an email, that stored PDF is mailed once the invoice is issued
+(handoff 2026-11-29). The mail has its own status: a failure leaves the invoice issued
+and printable, and "Gửi lại email" mails the same invoice again, never a new one.
 """
 
 import asyncio
@@ -27,8 +31,10 @@ from app.modules.sales.gateways.einvoice import (
     ProviderTimeout,
     get_provider,
 )
+from app.modules.sales.gateways.mailer import Mail, MailError, get_mailer
 from app.modules.sales.models import ElectronicInvoice, Invoice, Order
 from app.shared import business_date
+from app.shared.base import clock_now
 from app.shared.enums import OrderStatus
 
 logger = logging.getLogger(__name__)
@@ -39,8 +45,13 @@ ISSUED = "Đã phát hành"
 FAILED = "Phát hành lỗi"
 UNKNOWN = "Chưa rõ kết quả"
 
+MAIL_SENDING = "Đang gửi"
+MAIL_SENT = "Đã gửi"
+MAIL_FAILED = "Gửi lỗi"
+
 _TAX_CODE = re.compile(r"^\d{10}(-\d{3})?$|^\d{12}$")
-_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# No separators or brackets: one address only, never a second recipient smuggled in.
+_EMAIL = re.compile(r"^[^@\s,;<>\"()\[\]]+@[^@\s,;<>\"()\[\]]+\.[^@\s,;<>\"()\[\]]+$")
 
 
 # --- request payload -----------------------------------------------------------------
@@ -101,23 +112,33 @@ def amount_in_words(amount: Decimal) -> str:
     return sentence[0].upper() + sentence[1:] + " đồng"
 
 
+def clean_email(value: str | None) -> str:
+    email = (value or "").strip()
+    if not _EMAIL.match(email):
+        raise BusinessRuleError("Email người mua không hợp lệ.")
+    return email
+
+
 def clean_buyer(buyer: dict[str, Any] | None) -> dict[str, Any]:
-    """Retail by default; a tax code needs the company name and address with it."""
+    """Retail by default, email optional; a company needs its name, tax code and address."""
     fields = {
         key: (str(buyer.get(key) or "").strip() if buyer else "")
         for key in ("HoTen", "TenDonVi", "MaSoThue", "DiaChi", "Email")
     }
     if not any(fields.values()):
         return {"KhachLe": True}
-    if fields["MaSoThue"]:
+    if fields["Email"]:
+        fields["Email"] = clean_email(fields["Email"])
+    if fields["TenDonVi"] or fields["MaSoThue"] or fields["DiaChi"]:
+        if not (fields["TenDonVi"] and fields["MaSoThue"] and fields["DiaChi"]):
+            raise BusinessRuleError(
+                "Xuất hóa đơn cho công ty cần tên công ty, mã số thuế và địa chỉ."
+            )
         if not _TAX_CODE.match(fields["MaSoThue"]):
             raise BusinessRuleError("Mã số thuế phải gồm 10 số, 10 số kèm -xxx, hoặc 12 số.")
-        if not fields["TenDonVi"] or not fields["DiaChi"]:
-            raise BusinessRuleError("Có mã số thuế thì cần tên đơn vị và địa chỉ người mua.")
-    if fields["Email"] and not _EMAIL.match(fields["Email"]):
-        raise BusinessRuleError("Email người mua không hợp lệ.")
-    if not (fields["HoTen"] or fields["TenDonVi"]):
-        raise BusinessRuleError("Cần họ tên người mua hoặc tên đơn vị.")
+    elif not fields["HoTen"]:
+        # A retail guest who only wants the PDF by email.
+        return {"KhachLe": True, "Email": fields["Email"]}
     return {"KhachLe": False, **{key: value or None for key, value in fields.items()}}
 
 
@@ -243,6 +264,17 @@ def _out(record: ElectronicInvoice | None, content: dict[str, Any]) -> dict[str,
         "Loi": record.error if record else None,
         # Issued is enough: a PDF the provider did not hand over yet is fetched on opening.
         "CoPdf": bool(record and record.status == ISSUED),
+        "Email": (
+            {
+                "DiaChi": record.email_to,
+                "TrangThai": record.email_status,
+                "Loi": record.email_error,
+                "ThoiDiemGui": record.email_sent_at,
+                "SoLanGui": record.email_attempts,
+            }
+            if record and record.email_to
+            else None
+        ),
         "NoiDung": {
             key: content.get(key)
             for key in (
@@ -377,7 +409,7 @@ async def issue(
         if record.status in (ISSUED, PENDING):
             # Done already, or another request is talking to the provider right now.
             await session.commit()
-            return _out(record, record.request)
+            return _out(await _mail_once(session, record), record.request)
         # FAILED or UNKNOWN: ask the provider first; send again only if it has nothing.
         record.attempts += 1
         record.status = PENDING
@@ -394,6 +426,7 @@ async def issue(
             record = await _store_issued(session, record.id, found)
         else:
             record = await _send(session, record)
+        record = await _mail_once(session, record)
         return _out(record, record.request)
 
     request = build_request(invoice, clean_buyer(buyer), _reference(invoice))
@@ -406,6 +439,7 @@ async def issue(
         status=PENDING,
         request=request,
         attempts=1,
+        email_to=request["NguoiMua"].get("Email"),
         issued_by=actor_id,
     )
     session.add(record)
@@ -420,6 +454,7 @@ async def issue(
         return _out(existing, existing.request)
     # Only now, with the request committed, is the provider called.
     record = await _send(session, record)
+    record = await _mail_once(session, record)
     return _out(record, record.request)
 
 
@@ -442,6 +477,7 @@ async def check(session: AsyncSession, order_id: int) -> dict[str, Any]:
         return _out(record, record.request)
     if found is not None:
         record = await _store_issued(session, record_id, found)
+        record = await _mail_once(session, record)
         return _out(record, record.request)
     # A send takes up to three provider calls (lookup, issue, PDF); a PENDING row older than
     # that belongs to a request that died. It becomes "unknown": Thử lại looks it up first.
@@ -469,6 +505,127 @@ async def pdf(session: AsyncSession, order_id: int) -> tuple[str, bytes]:
             content = await _fetch_pdf(session, record.id)
         except (ProviderRejected, ProviderTimeout) as exc:
             raise BusinessRuleError("Chưa lấy được bản PDF từ nhà cung cấp, thử lại sau.") from exc
+    return _filename(record), content
+
+
+def _filename(record: ElectronicInvoice) -> str:
     # Provider-supplied values go into a header: keep only safe characters.
     name = re.sub(r"[^A-Za-z0-9-]", "", f"{record.series}-{record.number}")
-    return f"hoa-don-{name}.pdf", content
+    return f"hoa-don-{name}.pdf"
+
+
+# --- mailing the PDF -----------------------------------------------------------------
+
+
+def _mail(record: ElectronicInvoice, content: bytes) -> Mail:
+    request = record.request
+    seller = (request.get("NguoiBan") or {}).get("Ten") or "Nhà hàng"
+    sandbox = record.environment == "sandbox"
+    kind = "Hóa đơn thử nghiệm" if sandbox else "Hóa đơn điện tử"
+    total = f"{Decimal(str(request.get('TongTien', 0))):,.0f}".replace(",", ".")
+    lines = [
+        "Kính gửi Quý khách,",
+        "",
+        f"{seller} gửi Quý khách hóa đơn {record.series}/{record.number}, "
+        f"tổng thanh toán {total} đ. Bản PDF hóa đơn được đính kèm thư này.",
+    ]
+    if record.lookup_code:
+        lines.append(f"Mã tra cứu: {record.lookup_code}")
+    if sandbox:
+        lines += ["", "Đây là hóa đơn thử nghiệm, không có giá trị pháp lý."]
+    lines += ["", f"Cảm ơn Quý khách đã dùng bữa tại {seller}."]
+    return Mail(
+        to=record.email_to or "",
+        subject=f"{kind} {record.series}-{record.number} - {seller}",
+        body="\n".join(lines),
+        sender_name=seller,
+        filename=_filename(record),
+        pdf=content,
+    )
+
+
+async def _mark_mail(
+    session: AsyncSession, record_id: int, status: str, error: str | None = None
+) -> ElectronicInvoice:
+    record = await session.get(
+        ElectronicInvoice, record_id, with_for_update=True, populate_existing=True
+    )
+    assert record is not None
+    record.email_status = status
+    record.email_error = error[:500] if error else None
+    if status == MAIL_SENT:
+        record.email_sent_at = clock_now()
+    await session.commit()
+    return record
+
+
+async def _deliver(
+    session: AsyncSession, record_id: int, address: str | None = None
+) -> ElectronicInvoice:
+    """Mail the stored PDF of an issued invoice; claimed first so a double click mails once."""
+    record = await session.get(
+        ElectronicInvoice, record_id, with_for_update=True, populate_existing=True
+    )
+    assert record is not None
+    # A send that died midway is left "Đang gửi". The SMTP timeout is per socket step
+    # (connect, STARTTLS, login, data) and a PDF fetch may come first, hence the margin.
+    settings = get_settings()
+    stale_after = timedelta(
+        seconds=settings.einvoice_timeout_seconds + 5 * settings.smtp_timeout_seconds + 5
+    )
+    busy = record.email_status == MAIL_SENDING and (
+        record.updated_at.replace(tzinfo=None) + stale_after > clock_now().replace(tzinfo=None)
+    )
+    # Without an address this is the automatic send after issuing: at most once.
+    already_tried = address is None and record.email_status is not None
+    if record.status != ISSUED or busy or already_tried:
+        await session.commit()
+        return record
+    if address is not None:
+        record.email_to = address
+    if not record.email_to:
+        await session.commit()
+        return record
+    record.email_status = MAIL_SENDING
+    record.email_error = None
+    record.email_attempts += 1
+    await session.commit()
+    reference = record.reference
+    try:
+        content = record.pdf if record.pdf is not None else await _fetch_pdf(session, record_id)
+    except Exception:
+        await session.rollback()
+        logger.warning("E-invoice %s: no PDF to mail yet", reference)
+        return await _mark_mail(
+            session, record_id, MAIL_FAILED, "Chưa lấy được bản PDF; bấm Gửi lại email sau."
+        )
+    try:
+        await get_mailer().send(_mail(record, content))
+    except MailError as exc:
+        logger.warning("E-invoice %s: mail not sent", reference)
+        return await _mark_mail(session, record_id, MAIL_FAILED, str(exc))
+    except Exception:
+        logger.exception("E-invoice %s: unexpected mail failure", reference)
+        return await _mark_mail(
+            session, record_id, MAIL_FAILED, "Lỗi khi gửi email; bấm Gửi lại email."
+        )
+    logger.info("E-invoice %s mailed to the buyer", reference)
+    return await _mark_mail(session, record_id, MAIL_SENT)
+
+
+async def _mail_once(session: AsyncSession, record: ElectronicInvoice) -> ElectronicInvoice:
+    """After issuing: mail the buyer once, if they gave an address and nothing was tried."""
+    if record.status == ISSUED and record.email_to and record.email_status is None:
+        return await _deliver(session, record.id)
+    return record
+
+
+async def resend_email(session: AsyncSession, order_id: int, address: str) -> dict[str, Any]:
+    """Gửi lại email: the same issued invoice to a (possibly corrected) address."""
+    clean = clean_email(address)
+    invoice = await _paid_invoice(session, order_id, lock=False)
+    record = await _record(session, invoice.id)
+    if record is None or record.status != ISSUED:
+        raise BusinessRuleError("Hóa đơn điện tử chưa phát hành thành công.")
+    record = await _deliver(session, record.id, clean)
+    return _out(record, record.request)
