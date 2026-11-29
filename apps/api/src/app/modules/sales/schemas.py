@@ -25,6 +25,8 @@ class SubmitOrderIn(BaseModel):
     lines: list[OrderLineIn] = Field(min_length=1)
     request_id: str | None = Field(default=None, max_length=36)
     confirm_expired: bool = Field(default=False, alias="XacNhanHetHan")
+    # Handoff 2026-11-29: the paid order still holding the table, when adding after payment.
+    paid_order_id: int | None = Field(default=None, alias="MaOrderDaThanhToan")
     model_config = {"populate_by_name": True}
 
 
@@ -70,6 +72,7 @@ class HoldCreate(BaseModel):
     selection_code: str | None = Field(default=None, max_length=36)
     table_id: int | None = None
     order_id: int | None = None
+    paid_order_id: int | None = None
     dish_id: int
     quantity: int = Field(default=1, ge=1)
     note: str | None = Field(default=None, max_length=500)
