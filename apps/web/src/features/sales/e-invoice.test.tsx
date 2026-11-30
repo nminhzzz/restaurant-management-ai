@@ -37,7 +37,6 @@ const content: EInvoice["NoiDung"] = {
 function state(patch: Partial<EInvoice>): EInvoice {
   return {
     TrangThai: "Chưa phát hành",
-    ThuNghiem: true,
     MauSo: null,
     KyHieu: null,
     SoHoaDon: null,
@@ -76,7 +75,7 @@ describe("EInvoicePanel", () => {
     expect(
       await screen.findByRole("dialog", { name: "Phát hành hóa đơn điện tử" }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Môi trường thử nghiệm/)).toBeInTheDocument();
+    expect(screen.queryByText(/thử nghiệm|sandbox/i)).not.toBeInTheDocument();
     expect(screen.getByText("180.000 ₫")).toBeInTheDocument();
     // Opening the popup sent nothing.
     expect(fetchMock).toHaveBeenCalledTimes(1);

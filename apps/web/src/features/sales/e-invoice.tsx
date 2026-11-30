@@ -46,7 +46,6 @@ type MailState = {
 
 export type EInvoice = {
   TrangThai: string;
-  ThuNghiem: boolean;
   MauSo: string | null;
   KyHieu: string | null;
   SoHoaDon: string | null;
@@ -218,14 +217,7 @@ export function EInvoicePanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold">Hóa đơn điện tử</h3>
-        <div className="flex items-center gap-2">
-          {data.ThuNghiem && (
-            <span className="rounded-badge bg-warning-subtle px-2 py-0.5 text-xs font-semibold text-warning-fg">
-              Thử nghiệm (sandbox)
-            </span>
-          )}
-          <StatusBadge status={status} />
-        </div>
+        <StatusBadge status={status} />
       </div>
 
       {status === "Đã phát hành" && (
@@ -337,11 +329,6 @@ export function EInvoicePanel({
               nhận phát hành.
             </DialogDescription>
           </DialogHeader>
-          {data.ThuNghiem && (
-            <p className="rounded-control bg-warning-subtle p-2 text-sm font-semibold text-warning-fg">
-              Môi trường thử nghiệm: hóa đơn không có giá trị pháp lý.
-            </p>
-          )}
           <ul className="divide-y divide-border text-sm">
             {(content.lines ?? []).map((line) => (
               <li key={line.STT} className="flex justify-between gap-2 py-1.5">

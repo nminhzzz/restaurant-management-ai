@@ -384,20 +384,20 @@ async def test_two_tills_holding_the_last_portion_store_the_true_count():
 
         held: list[tuple[int, int]] = []
         try:
-            for left in range(HOLD_ROUNDS, 0, -1):
-                if left > 1:
-                    # Leave exactly one portion free for the two tills to race for.
-                    async with factory() as session:
-                        filler = await reservations.create_hold(
-                            session,
-                            user_id=cashiers[0],
-                            selection_code=None,
-                            table_id=None,
-                            dish_id=dish_id,
-                            quantity=left - 1,
-                        )
-                        await session.commit()
-                        held.append((filler.id, cashiers[0]))
+            for _ in range(HOLD_ROUNDS):
+                # Every round releases its holds, so stock is back to HOLD_ROUNDS portions:
+                # hold all but one so the two tills race for exactly the last portion.
+                async with factory() as session:
+                    filler = await reservations.create_hold(
+                        session,
+                        user_id=cashiers[0],
+                        selection_code=None,
+                        table_id=None,
+                        dish_id=dish_id,
+                        quantity=HOLD_ROUNDS - 1,
+                    )
+                    await session.commit()
+                    held.append((filler.id, cashiers[0]))
                 barrier = asyncio.Barrier(2)
                 results = await asyncio.gather(*(hold(c, barrier) for c in cashiers))
                 winners = [r for r in results if r is not None]
