@@ -119,6 +119,8 @@ async def release_table(
     from app.modules.sales.reservations import release_active_holds
 
     await release_active_holds(session, order_id=expected_order_id, table_id=table.id)
+    # The guests left: a cart opened after payment for this table is dropped too.
+    await release_active_holds(session, table_id=table.id, unsent_only=True)
     table.status = "Trống"
     table.current_order_id = None
     session.add(

@@ -8,6 +8,7 @@ describe("module registry", () => {
       "catalog",
       "sales",
       "orders",
+      "kitchen",
       "inventory",
       "reports",
       "settings",

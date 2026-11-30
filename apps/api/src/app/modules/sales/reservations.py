@@ -199,6 +199,30 @@ async def _add_details(
             detail.quantity = Decimal(str(detail.quantity)) + quantity
 
 
+TABLE_CHANGED = "Bàn đã thay đổi. Vui lòng tải lại sơ đồ bàn."
+
+
+async def ensure_reorder_target(
+    session: AsyncSession, table: DiningTable, paid_order_id: int
+) -> None:
+    """Handoff 2026-11-29: a new order may follow a paid one while the guests stay seated.
+
+    Only while the table is still serving exactly that paid order: not released, and no
+    newer order has taken it over. Orders awaiting verification or closed unpaid are not
+    "Đã thanh toán" and keep their own flow.
+    """
+    paid = await session.get(Order, paid_order_id)
+    if (
+        table.is_deleted
+        or table.status != "Đang phục vụ"
+        or table.current_order_id != paid_order_id
+        or paid is None
+        or paid.status != "Đã thanh toán"
+        or paid.table_id != table.id
+    ):
+        raise BusinessRuleError(TABLE_CHANGED)
+
+
 async def create_hold(
     session: AsyncSession,
     *,
@@ -209,6 +233,7 @@ async def create_hold(
     quantity: int,
     note: str | None = None,
     order_id: int | None = None,
+    paid_order_id: int | None = None,
 ) -> Reservation:
     if quantity <= 0:
         raise BusinessRuleError("Số lượng phải lớn hơn 0.")
@@ -241,7 +266,10 @@ async def create_hold(
         table = await session.get(DiningTable, table_id)
         if table is None or table.is_deleted:
             raise BusinessRuleError("Bàn không tồn tại.")
-        if table.status != "Trống" or table.current_order_id is not None:
+        if paid_order_id is not None:
+            # The hold belongs to the new cart, not to the paid order.
+            await ensure_reorder_target(session, table, paid_order_id)
+        elif table.status != "Trống" or table.current_order_id is not None:
             raise BusinessRuleError("Bàn đang phục vụ.")
 
     allocations = await _allocate_recipe(session, dish_id, items, quantity, now)
@@ -493,11 +521,21 @@ async def release_selection(
 
 
 async def release_active_holds(
-    session: AsyncSession, *, order_id: int | None = None, table_id: int | None = None
+    session: AsyncSession,
+    *,
+    order_id: int | None = None,
+    table_id: int | None = None,
+    unsent_only: bool = False,
 ) -> int:
-    """FR-CAT-18/FR-SALE-13: leaving an order/table must not keep stock reserved."""
+    """FR-CAT-18/FR-SALE-13: leaving an order/table must not keep stock reserved.
+
+    `unsent_only` targets carts for a new order on the table (no order yet), such as one
+    started after payment (handoff 2026-11-29).
+    """
     conditions = [Reservation.status == HOLD_ACTIVE]
-    if order_id is not None:
+    if unsent_only:
+        conditions.append(Reservation.order_id.is_(None))
+    elif order_id is not None:
         conditions.append(Reservation.order_id == order_id)
     if table_id is not None:
         conditions.append(Reservation.table_id == table_id)

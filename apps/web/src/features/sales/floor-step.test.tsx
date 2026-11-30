@@ -38,7 +38,12 @@ const board = {
 };
 
 function setup() {
-  const handlers = { onNewOrder: vi.fn(), onAddMore: vi.fn(), onPay: vi.fn() };
+  const handlers = {
+    onNewOrder: vi.fn(),
+    onAddMore: vi.fn(),
+    onAddAfterPaid: vi.fn(),
+    onPay: vi.fn(),
+  };
   render(<FloorStep {...handlers} />);
   return handlers;
 }
@@ -49,6 +54,30 @@ describe("FloorStep", () => {
     fetchMock.mockImplementation((path: string) =>
       Promise.resolve(path.startsWith("/sales/floor") ? board : { items: [] }),
     );
+  });
+
+  it("offers a new order for a seated table whose order is paid", async () => {
+    fetchMock.mockResolvedValue({
+      tables: [
+        {
+          MaBan: 4,
+          TenBan: "Bàn 04",
+          TrangThai: "Đang phục vụ",
+          MaOrderDangPhucVu: 142,
+          order: { ...board.tables[1].order, TrangThai: "Đã thanh toán" },
+        },
+      ],
+      takeaway: [],
+    });
+    const handlers = setup();
+    fireEvent.click(await screen.findByRole("button", { name: /Bàn 04/ }));
+
+    expect(screen.getByText("Tạo order mới cho bàn này.")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Gọi thêm/ }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Thêm món/ }));
+    expect(handlers.onAddAfterPaid).toHaveBeenCalledWith(142, 4);
   });
 
   it("counts a physically occupied table without an open order as busy", async () => {

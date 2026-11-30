@@ -162,12 +162,12 @@ async def load_ids(session) -> CatalogIds:
 
 
 async def settle_past_lines(session, through: date) -> int:
-    """Mark generated past dishes as served: a waiting line would block opening a stocktake."""
+    """Mark generated past dishes as finished: a waiting line would block opening a stocktake."""
     past_orders = select(Order.id).where(Order.business_date <= through, Order.status != "Đang mở")
     result = await session.execute(
         update(OrderLine)
         .where(OrderLine.status == "Chờ làm", OrderLine.order_id.in_(past_orders))
-        .values(status="Đã phục vụ")
+        .values(status="Hoàn thành")
     )
     return int(result.rowcount)
 
@@ -224,7 +224,7 @@ async def main() -> int:
             session, business_date.business_date_of(business_date.now())
         )
         await session.commit()
-    print(f"Đã chuyển {settled} dòng món cũ sang Đã phục vụ.")
+    print(f"Đã chuyển {settled} dòng món cũ sang Hoàn thành.")
     print("\nDoanh thu theo ngày:")
     for day, invoices, revenue in rows:
         print(f"  {day}: {invoices} hóa đơn · {Decimal(str(revenue or 0)):,.0f} đ")

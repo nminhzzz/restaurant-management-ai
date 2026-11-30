@@ -1,6 +1,7 @@
 import {
   BookOpen,
   ChartColumn,
+  ChefHat,
   ClipboardList,
   MessageSquareText,
   Package,
@@ -13,6 +14,7 @@ export type ModuleKey =
   | "catalog"
   | "sales"
   | "orders"
+  | "kitchen"
   | "inventory"
   | "reports"
   | "settings"
@@ -49,6 +51,14 @@ export const MODULE_LIST: readonly ModuleDescriptor[] = [
     title: "Quản lý đơn hàng",
     icon: ClipboardList,
     allowedRoles: ["MANAGER"],
+  },
+  {
+    // Handoff 2026-11-29: the kitchen (WAREHOUSE role) works sent dishes off here.
+    key: "kitchen",
+    path: "/kitchen",
+    title: "Bếp",
+    icon: ChefHat,
+    allowedRoles: ["MANAGER", "WAREHOUSE"],
   },
   {
     key: "inventory",

@@ -43,10 +43,12 @@ function openedAt(order: FloorOrder): string {
 export function FloorStep({
   onNewOrder,
   onAddMore,
+  onAddAfterPaid,
   onPay,
 }: {
   onNewOrder: (tableId: number | null) => void;
   onAddMore: (orderId: number, tableId: number | null) => void;
+  onAddAfterPaid?: (paidOrderId: number, tableId: number) => void;
   onPay: (orderId: number, tableId: number | null) => void;
 }) {
   const board = useResource(loadBoard);
@@ -264,6 +266,34 @@ export function FloorStep({
                       >
                         Thanh toán
                       </Button>
+                    </div>
+                  ) : activeOrder.TrangThai === "Đã thanh toán" &&
+                    onAddAfterPaid ? (
+                    <div className="space-y-1.5">
+                      <div className="grid grid-cols-2 gap-2">
+                        <Button
+                          variant="secondary"
+                          size="pos"
+                          onClick={() =>
+                            onAddAfterPaid(activeOrder.MaOrder, active.MaBan)
+                          }
+                        >
+                          <Plus />
+                          Thêm món
+                        </Button>
+                        <Button
+                          size="pos"
+                          variant="secondary"
+                          onClick={() =>
+                            onPay(activeOrder.MaOrder, active.MaBan)
+                          }
+                        >
+                          Xem order
+                        </Button>
+                      </div>
+                      <p className="text-xs text-muted">
+                        Tạo order mới cho bàn này.
+                      </p>
                     </div>
                   ) : (
                     <Button

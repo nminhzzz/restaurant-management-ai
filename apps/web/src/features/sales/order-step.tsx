@@ -151,8 +151,11 @@ async function loadMenu(orderId: number | null) {
 function selectionStorageKey(
   tableId: number | null,
   orderId: number | null,
+  afterOrderId: number | null,
 ): string {
   if (orderId !== null) return `${SELECTION_PREFIX}order-${orderId}`;
+  // A cart started after payment is its own selection, apart from the paid order.
+  if (afterOrderId !== null) return `${SELECTION_PREFIX}after-${afterOrderId}`;
   if (tableId !== null) return `${SELECTION_PREFIX}table-${tableId}`;
   return `${SELECTION_PREFIX}takeaway`;
 }
@@ -177,15 +180,18 @@ function newSelectionCode(): string {
 export function OrderStep({
   tableId,
   orderId,
+  afterOrderId = null,
   onBack,
   onSent,
 }: {
   tableId: number | null;
   orderId: number | null;
+  /** Handoff 2026-11-29: the paid order still seated at this table; sending opens a new one. */
+  afterOrderId?: number | null;
   onBack: () => void;
   onSent: (orderId: number, next: "floor" | "pay") => void;
 }) {
-  const selectionKey = selectionStorageKey(tableId, orderId);
+  const selectionKey = selectionStorageKey(tableId, orderId, afterOrderId);
   const fetcher = useCallback(() => loadMenu(orderId), [orderId]);
   const menu = useResource(fetcher);
   const [groupId, setGroupId] = useState<number | null>(null);
@@ -367,6 +373,7 @@ export function OrderStep({
           selection_code: selectionCode,
           table_id: tableId,
           order_id: orderId,
+          paid_order_id: afterOrderId,
           dish_id: dish.MaMon,
           quantity: 1,
         },
@@ -414,6 +421,7 @@ export function OrderStep({
           selection_code: selectionCode,
           table_id: tableId,
           order_id: orderId,
+          paid_order_id: afterOrderId,
           dish_id: line.MaMon,
           quantity,
         },
@@ -528,6 +536,7 @@ export function OrderStep({
           body: {
             MaBan: tableId,
             LoaiDon: tableId === null ? "Mang về" : "Tại chỗ",
+            MaOrderDaThanhToan: afterOrderId,
             request_id: submitRequestId.current,
             XacNhanHetHan: confirmExpired,
             lines: cart.map((l) => ({
@@ -567,11 +576,13 @@ export function OrderStep({
         rejected = result.rejected;
       } catch (e: unknown) {
         const message = messageOf(e, "");
-        // A changed price/recipe needs the same confirmation as an expired hold.
+        // A changed price/recipe needs the same confirmation as an expired hold. A
+        // changed table is not one: resending cannot help, the floor must be reloaded.
         const needsConfirmation =
-          message.includes("hết hạn") ||
-          message.includes("thay đổi") ||
-          message.includes("Xác nhận dùng giá");
+          !message.includes("Bàn đã thay đổi") &&
+          (message.includes("hết hạn") ||
+            message.includes("thay đổi") ||
+            message.includes("Xác nhận dùng giá"));
         if (
           !needsConfirmation ||
           !window.confirm(
@@ -631,6 +642,11 @@ export function OrderStep({
             Sơ đồ bàn
           </Button>
           <span className="text-base font-bold">{tableName}</span>
+          {afterOrderId !== null && (
+            <span className="text-xs text-muted">
+              Tạo order mới cho bàn này
+            </span>
+          )}
           {order && (
             <span className="font-mono text-xs text-subtle">
               {order.MaOrderHienThi}

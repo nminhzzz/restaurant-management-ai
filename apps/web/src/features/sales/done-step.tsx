@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleCheck } from "lucide-react";
+import { CircleCheck, Plus } from "lucide-react";
 import { useCallback } from "react";
 
 import { ErrorState, LoadingState } from "@/components/page-states";
@@ -22,10 +22,13 @@ export function DoneStep({
   orderId,
   change,
   onFinish,
+  onAddMore,
 }: {
   orderId: number;
   change: number | null;
   onFinish: () => void;
+  /** Guests still seated order again: a new order for the same table (handoff 2026-11-29). */
+  onAddMore?: () => void;
 }) {
   const fetcher = useCallback(
     () => apiFetch<Invoice>(`/sales/orders/${orderId}/invoice`),
@@ -75,9 +78,31 @@ export function DoneStep({
       {/* Handoff 2026-11-28: the guest's document is the electronic invoice; the
           internal invoice is no longer printed from here. */}
       <EInvoicePanel orderId={orderId} autoOpen />
-      <Button size="pos" onClick={onFinish}>
-        Về sơ đồ bàn
-      </Button>
+      <div className="grid w-full gap-2 sm:grid-cols-2">
+        {onAddMore && (
+          <Button
+            size="pos"
+            variant="secondary"
+            onClick={onAddMore}
+            title="Tạo order mới cho bàn này"
+          >
+            <Plus />
+            Thêm món
+          </Button>
+        )}
+        <Button
+          size="pos"
+          onClick={onFinish}
+          className={onAddMore ? undefined : "sm:col-span-2"}
+        >
+          Về sơ đồ bàn
+        </Button>
+      </div>
+      {onAddMore && (
+        <p className="text-xs text-muted">
+          Thêm món tạo order mới cho bàn này; hoá đơn vừa thu giữ nguyên.
+        </p>
+      )}
     </section>
   );
 }

@@ -103,8 +103,8 @@ async def test_returning_order_stock_is_blocked_during_stocktake(session, operat
     line = result["lines"][0]
     # A sheet may only open once the kitchen has processed every pending dish; a line that
     # becomes pending afterwards still must not move stock while the sheet is open.
-    await orders.advance_line_status(session, line.id, orders.LINE_CONFIRMED)
-    await orders.advance_line_status(session, line.id, orders.LINE_SERVED)
+    for status in (orders.LINE_COOKING, orders.LINE_DONE):
+        await orders.advance_line_status(session, line.order_id, line.id, status)
     await inventory.create_stocktake(session, user.id)
     line.status = orders.LINE_WAITING
     await session.flush()

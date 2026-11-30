@@ -127,9 +127,16 @@ async def test_a_paid_order_can_still_be_served_but_not_changed(session):
     assert paid.status_code == 200, paid.text
     line_url = f"/api/v1/sales/orders/{order_id}/lines/{line_id}"
 
-    for status in ("Đã xác nhận xong", "Đã phục vụ"):
-        served = await client.patch(f"{line_url}/status", json={"to": status}, headers=headers)
+    kitchen, _ = await _headers_as(session, role="WAREHOUSE", username="bep")
+    movements = await session.scalar(select(func.count()).select_from(StockMovement))
+    invoice_url = f"/api/v1/sales/orders/{order_id}/invoice"
+    charged = (await client.get(invoice_url, headers=headers)).json()["TongTien"]
+    for status in ("Đang chế biến", "Hoàn thành"):
+        served = await client.patch(f"{line_url}/status", json={"to": status}, headers=kitchen)
         assert served.status_code == 200, served.text
+    # Kitchen progress after payment moves no stock and leaves the collected amount alone.
+    assert await session.scalar(select(func.count()).select_from(StockMovement)) == movements
+    assert (await client.get(invoice_url, headers=headers)).json()["TongTien"] == charged
     added = await client.post(
         f"/api/v1/sales/orders/{order_id}/lines",
         json={"MaMon": dish.id, "SoLuong": 1},
@@ -142,7 +149,7 @@ async def test_a_paid_order_can_still_be_served_but_not_changed(session):
     table_id = table.id
     session.expire_all()
     line = await session.get(OrderLine, line_id)
-    assert (line.status, line.quantity) == ("Đã phục vụ", 2)
+    assert (line.status, line.quantity) == ("Hoàn thành", 2)
     seated = await session.get(DiningTable, table_id)
     assert (seated.status, seated.current_order_id) == ("Đang phục vụ", order_id)
 
