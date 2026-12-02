@@ -26,11 +26,19 @@ describe("RevenueChart", () => {
     stubFetch(revenueResponse);
 
     render(<RevenueChart />);
-    await screen.findByRole("table");
 
-    const paths = (apiFetch as unknown as ReturnType<typeof vi.fn>).mock.calls
-      .map(([path]) => String(path))
-      .filter((path) => path.startsWith("/reports/"));
+    // The best-seller table mounts only once the revenue has loaded, so its request
+    // follows a render later; wait for it instead of reading the calls right away.
+    const reportPaths = () =>
+      (apiFetch as unknown as ReturnType<typeof vi.fn>).mock.calls
+        .map(([path]) => String(path))
+        .filter((path) => path.startsWith("/reports/"));
+    await waitFor(() =>
+      expect(
+        reportPaths().some((path) => path.startsWith("/reports/dishes")),
+      ).toBe(true),
+    );
+    const paths = reportPaths();
     const revenue = paths.find((path) => path.startsWith("/reports/revenue"));
     const dishes = paths.find((path) => path.startsWith("/reports/dishes"));
     const anchor = /anchor=(\d{4}-\d{2}-\d{2})/.exec(revenue ?? "")?.[1];
