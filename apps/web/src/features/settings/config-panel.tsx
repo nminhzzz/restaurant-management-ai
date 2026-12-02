@@ -20,7 +20,6 @@ type Config = {
   GioBatDauBusinessDateMoi?: string | null;
   NgayHieuLucGioMoi?: string | null;
   ThoiDiemApDungGioMoi?: string | null;
-  SoNgayCanhBaoHetHan: number;
   ThoiGianGiuChoPhut: number;
   SoCauHoiAIMoiNgay: number;
   TyLeGiaVonCanhBao: number;
@@ -51,9 +50,6 @@ function ConfigForm({
     config.MauHoaDon ?? "",
   );
   const [threshold, setThreshold] = useState(String(config.NguongTonMacDinh));
-  const [expiryDays, setExpiryDays] = useState(
-    String(config.SoNgayCanhBaoHetHan),
-  );
   const [holdMinutes, setHoldMinutes] = useState(
     String(config.ThoiGianGiuChoPhut),
   );
@@ -73,7 +69,6 @@ function ConfigForm({
     return null;
   };
   const thresholdError = numberError(threshold, "Ngưỡng tồn");
-  const expiryError = numberError(expiryDays, "Số ngày cảnh báo", true);
   const holdError = numberError(holdMinutes, "Thời gian giữ chỗ", true);
   const aiQuotaError = numberError(aiQuota, "Hạn mức câu hỏi AI", true);
   // FR-SET-04: a percentage from 1 to 100, decimals allowed.
@@ -86,7 +81,6 @@ function ConfigForm({
   const canSave =
     /^([01]\d|2[0-3]):[0-5]\d$/.test(cutoff) &&
     thresholdError === null &&
-    expiryError === null &&
     holdError === null &&
     aiQuotaError === null &&
     costRatioError === null &&
@@ -104,7 +98,6 @@ function ConfigForm({
             DiaChi: address.trim() || null,
             MauHoaDon: invoiceTemplate.trim() || null,
             NguongTonMacDinh: Number(threshold),
-            SoNgayCanhBaoHetHan: Number(expiryDays),
             ThoiGianGiuChoPhut: Number(holdMinutes),
             SoCauHoiAIMoiNgay: Number(aiQuota),
             TyLeGiaVonCanhBao: costRatioValue,
@@ -149,18 +142,6 @@ function ConfigForm({
           inputMode="numeric"
           value={threshold}
           onChange={(e) => setThreshold(e.target.value)}
-        />
-      </FormField>
-      <FormField
-        id="cfg-expiry"
-        label="Số ngày cảnh báo hết hạn lô"
-        error={expiryError}
-      >
-        <Input
-          id="cfg-expiry"
-          inputMode="numeric"
-          value={expiryDays}
-          onChange={(e) => setExpiryDays(e.target.value)}
         />
       </FormField>
       <FormField

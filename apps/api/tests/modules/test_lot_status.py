@@ -189,8 +189,9 @@ async def test_the_stored_status_follows_the_stock(session):
     assert lot.status == "Đã dùng hết"
 
 
-async def test_a_lot_close_to_its_expiry_is_marked_as_expiring(session):
-    ing = Ingredient(name="NL sắp hết hạn", unit="kg", stock_qty=0, shelf_days=2)
+async def test_a_freshly_received_short_life_lot_is_not_yet_expiring(session):
+    """The warning starts below 30% of the shelf life, so a new lot always starts "Còn hạn"."""
+    ing = Ingredient(name="NL hạn ngắn", unit="kg", stock_qty=0, shelf_days=2)
     session.add(ing)
     await session.commit()
     iid = ing.id
@@ -199,26 +200,29 @@ async def test_a_lot_close_to_its_expiry_is_marked_as_expiring(session):
     await _receive(client, h, iid, 5, 1000)
 
     (lot,) = await _lots(session, iid)
-    assert lot.status == "Sắp hết hạn"
+    assert lot.status == "Còn hạn"
 
 
 async def test_the_status_order_prefers_cancelled_then_empty_then_expiry():
     from datetime import date
 
     lot = IngredientLot(
-        quantity_remaining=Decimal(0), expiry_date=date(2026, 1, 1), status="Còn hạn"
+        quantity_remaining=Decimal(0),
+        expiry_date=date(2026, 1, 1),
+        received_at=date(2026, 9, 1),
+        status="Còn hạn",
     )
     today = date(2026, 9, 24)
-    assert derive_lot_status(lot, today, 3) == "Đã dùng hết"  # empty beats expired
+    assert derive_lot_status(lot, today) == "Đã dùng hết"  # empty beats expired
     lot.quantity_remaining = Decimal(2)
-    assert derive_lot_status(lot, today, 3) == "Hết hạn"
+    assert derive_lot_status(lot, today) == "Hết hạn"
     lot.expiry_date = date(2026, 9, 26)
-    assert derive_lot_status(lot, today, 3) == "Sắp hết hạn"
+    assert derive_lot_status(lot, today) == "Sắp hết hạn"
     lot.expiry_date = date(2026, 12, 1)
-    assert derive_lot_status(lot, today, 3) == "Còn hạn"
+    assert derive_lot_status(lot, today) == "Còn hạn"
     lot.status = "Đã hủy"
     lot.quantity_remaining = Decimal(9)
-    assert derive_lot_status(lot, today, 3) == "Đã hủy"  # cancelled is final
+    assert derive_lot_status(lot, today) == "Đã hủy"  # cancelled is final
 
 
 async def test_cancelling_a_receipt_recalculates_the_unit_cost_of_both_lines(session):
@@ -311,7 +315,7 @@ async def test_the_sweep_moves_lots_with_the_calendar_and_is_repeatable(session)
         return IngredientLot(
             ingredient_id=ing.id,
             received_quantity=Decimal(5),
-            received_at=business_date.now(),
+            received_at=business_date.now() - timedelta(days=20),
             status="Còn hạn",
             **kw,
         )

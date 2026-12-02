@@ -2,6 +2,7 @@
 
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
@@ -527,6 +528,12 @@ async def list_lots(
     ingredient_id: int | None = None,
     status: str | None = None,
     in_stock: bool = False,
+    search: str | None = None,
+    received_from: date | None = None,
+    received_to: date | None = None,
+    expiry_from: date | None = None,
+    expiry_to: date | None = None,
+    sort: Literal["oldest", "newest"] = "oldest",
     page: int = 1,
     page_size: int = 20,
     user: Principal = Depends(require_roles(Role.MANAGER, Role.WAREHOUSE)),
@@ -540,6 +547,12 @@ async def list_lots(
         page=page,
         page_size=page_size,
         in_stock=in_stock,
+        search=search.strip() if search else None,
+        received_from=received_from,
+        received_to=received_to,
+        expiry_from=expiry_from,
+        expiry_to=expiry_to,
+        newest_first=sort == "newest",
     )
     return {"items": items, "total": total, "page": page, "page_size": page_size}
 
@@ -552,6 +565,8 @@ async def list_movements(
     kind: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    search: str | None = None,
+    receipt_id: int | None = None,
     page: int = 1,
     page_size: int = 20,
     user: Principal = Depends(require_roles(Role.MANAGER, Role.WAREHOUSE)),
@@ -568,6 +583,8 @@ async def list_movements(
         date_to=date_to,
         page=page,
         page_size=page_size,
+        search=search.strip() if search else None,
+        receipt_id=receipt_id,
     )
     return {"items": items, "total": total, "page": page, "page_size": page_size}
 
