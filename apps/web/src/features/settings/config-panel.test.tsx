@@ -17,7 +17,6 @@ const config = {
   MauHoaDon: null,
   NguongTonMacDinh: 5,
   GioBatDauBusinessDate: "06:00:00",
-  SoNgayCanhBaoHetHan: 3,
   ThoiGianGiuChoPhut: 5,
   SoCauHoiAIMoiNgay: 50,
   TyLeGiaVonCanhBao: 40,
@@ -111,11 +110,10 @@ describe("ConfigPanel", () => {
   });
 });
 
-it("rejects a zero expiry warning interval", async () => {
+it("has no expiry warning interval, since a lot warns at 30% of its shelf life", async () => {
   fetchMock.mockResolvedValue(config);
   render(<ConfigPanel />);
-  const field = await screen.findByLabelText("Số ngày cảnh báo hết hạn lô");
-  fireEvent.change(field, { target: { value: "0" } });
-  expect(screen.getByRole("button", { name: "Lưu cấu hình" })).toBeDisabled();
+  await screen.findByRole("button", { name: "Lưu cấu hình" });
+  expect(screen.queryByLabelText(/cảnh báo hết hạn/i)).not.toBeInTheDocument();
   cleanup();
 });

@@ -103,16 +103,19 @@ export function DateRangeFilter({
   from,
   to,
   onChange,
+  label,
 }: {
   from: string;
   to: string;
   onChange: (range: { from: string; to: string }) => void;
+  /** Names the pair when a screen shows more than one range. */
+  label?: string;
 }) {
   return (
     <div className="flex items-center gap-1.5">
       <Input
         type="date"
-        aria-label="Từ ngày"
+        aria-label={label ? `${label} từ ngày` : "Từ ngày"}
         className="w-40"
         value={from}
         max={to || undefined}
@@ -121,7 +124,7 @@ export function DateRangeFilter({
       <span className="text-subtle">đến</span>
       <Input
         type="date"
-        aria-label="Đến ngày"
+        aria-label={label ? `${label} đến ngày` : "Đến ngày"}
         className="w-40"
         value={to}
         min={from || undefined}

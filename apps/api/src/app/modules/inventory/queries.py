@@ -1,12 +1,13 @@
 """Read-only stock, lot and ledger projections (FR-INV-07/12)."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.catalog.models import Ingredient
 from app.modules.inventory.costing import current_unit_costs, movement_value
+from app.modules.inventory.lot_status import expiring_clause
 from app.modules.inventory.models import (
     AverageCostHistory,
     GoodsReceiptLine,
@@ -17,6 +18,11 @@ from app.modules.sales.models import Order, OrderLine, Reservation, ReservationD
 from app.modules.settings.models import SystemConfig
 from app.shared import business_date
 from app.shared.enums import LotStatus
+
+
+def _name_matches(search: str):
+    safe = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return Ingredient.name.ilike(f"%{safe}%", escape="\\")
 
 
 def _held_by_lot(moment):
@@ -52,7 +58,6 @@ async def list_stock(
     today = business_date.business_date_of(moment)
     config = (await session.execute(select(SystemConfig).limit(1))).scalar_one_or_none()
     default = config.default_stock_threshold if config else 10
-    warning = config.expiry_warning_days if config else 3
     held, eligible, remaining, held_qty, available = _lot_projection(moment, today)
     lots = (
         select(
@@ -62,12 +67,7 @@ async def list_stock(
             func.sum(available).label("available"),
             func.min(IngredientLot.expiry_date).label("nearest_expiry"),
             func.sum(case((IngredientLot.expiry_date < today, 1), else_=0)).label("expired"),
-            func.sum(
-                case(
-                    (IngredientLot.expiry_date.between(today, today + timedelta(days=warning)), 1),
-                    else_=0,
-                )
-            ).label("expiring"),
+            func.sum(case((expiring_clause(today), 1), else_=0)).label("expiring"),
         )
         .outerjoin(held, held.c.lot_id == IngredientLot.id)
         .where(IngredientLot.quantity_remaining > 0)
@@ -91,8 +91,7 @@ async def list_stock(
         .where(Ingredient.is_deleted.is_(False))
     )
     if search:
-        safe = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        statement = statement.where(Ingredient.name.ilike(f"%{safe}%", escape="\\"))
+        statement = statement.where(_name_matches(search))
     if alerting is not None:
         statement = statement.where(
             available_qty < threshold if alerting else available_qty >= threshold
@@ -196,21 +195,21 @@ async def list_lots(
     page: int = 1,
     page_size: int = 20,
     in_stock: bool = False,
+    search: str | None = None,
+    received_from: date | None = None,
+    received_to: date | None = None,
+    expiry_from: date | None = None,
+    expiry_to: date | None = None,
+    newest_first: bool = False,
 ) -> tuple[list[dict], int]:
     moment = business_date.now()
     today = business_date.business_date_of(moment)
-    config = (await session.execute(select(SystemConfig).limit(1))).scalar_one_or_none()
-    warning = config.expiry_warning_days if config else 3
     held, eligible, remaining, held_qty, available = _lot_projection(moment, today)
     state = case(
         (IngredientLot.status == LotStatus.DA_HUY.value, LotStatus.DA_HUY.value),
         (remaining <= 0, "Đã hết"),
         (~eligible, "Hết hạn"),
-        (
-            IngredientLot.expiry_date.is_not(None)
-            & (IngredientLot.expiry_date <= today + timedelta(days=warning)),
-            "Sắp hết hạn",
-        ),
+        (expiring_clause(today), "Sắp hết hạn"),
         else_="Còn hạn",
     )
     statement = select(IngredientLot, Ingredient.name, Ingredient.unit, held_qty, available, state)
@@ -220,6 +219,20 @@ async def list_lots(
         statement = statement.where(IngredientLot.ingredient_id == ingredient_id)
     if status:
         statement = statement.where(state == status)
+    if search:
+        statement = statement.where(_name_matches(search))
+    if received_from:
+        statement = statement.where(
+            IngredientLot.received_at >= datetime.combine(received_from, time.min)
+        )
+    if received_to:
+        statement = statement.where(
+            IngredientLot.received_at < datetime.combine(received_to + timedelta(days=1), time.min)
+        )
+    if expiry_from:
+        statement = statement.where(IngredientLot.expiry_date >= expiry_from)
+    if expiry_to:
+        statement = statement.where(IngredientLot.expiry_date <= expiry_to)
     if in_stock:
         # The lots that make up the book stock (SoLuongTon): something left and not cancelled,
         # expired ones included, so a stocktake can reconcile them with the system quantity.
@@ -229,7 +242,13 @@ async def list_lots(
     )
     rows = (
         await session.execute(
-            statement.order_by(IngredientLot.received_at, IngredientLot.id)
+            statement.order_by(
+                *(
+                    (IngredientLot.received_at.desc(), IngredientLot.id.desc())
+                    if newest_first
+                    else (IngredientLot.received_at, IngredientLot.id)
+                )
+            )
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
@@ -264,6 +283,8 @@ async def list_movements(
     date_to: date | None = None,
     page: int = 1,
     page_size: int = 20,
+    search: str | None = None,
+    receipt_id: int | None = None,
 ) -> tuple[list[dict], int]:
     statement = select(StockMovement, Ingredient.name, Ingredient.unit).join(
         Ingredient, Ingredient.id == StockMovement.ingredient_id
@@ -276,6 +297,14 @@ async def list_movements(
     ]:
         if value is not None:
             statement = statement.where(column == value)
+    if search:
+        statement = statement.where(_name_matches(search))
+    if receipt_id is not None:
+        statement = statement.where(
+            StockMovement.receipt_line_id.in_(
+                select(GoodsReceiptLine.id).where(GoodsReceiptLine.receipt_id == receipt_id)
+            )
+        )
     if date_from:
         statement = statement.where(StockMovement.business_date >= date_from)
     if date_to:

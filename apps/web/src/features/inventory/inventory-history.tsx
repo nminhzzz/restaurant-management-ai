@@ -1,9 +1,14 @@
 "use client";
 
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { useCallback, useState } from "react";
 
 import { DataPagination } from "@/components/data-pagination";
-import { DateRangeFilter, SelectFilter } from "@/components/filter-bar";
+import {
+  DateRangeFilter,
+  SearchFilter,
+  SelectFilter,
+} from "@/components/filter-bar";
 import { ErrorState, LoadingState } from "@/components/page-states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -63,8 +68,13 @@ export function InventoryHistory({ ingredientId }: { ingredientId?: number }) {
   const [lotId, setLotId] = useState<number | undefined>();
   const [kind, setKind] = useState("");
   const [orderLineId, setOrderLineId] = useState("");
+  const [receiptId, setReceiptId] = useState("");
   const [status, setStatus] = useState("");
+  const [search, setSearch] = useState("");
   const [range, setRange] = useState({ from: "", to: "" });
+  const [received, setReceived] = useState({ from: "", to: "" });
+  const [expiry, setExpiry] = useState({ from: "", to: "" });
+  const [newestFirst, setNewestFirst] = useState(true);
   const [page, setPage] = useState(1);
   const load = useCallback(() => {
     const params = new URLSearchParams({
@@ -73,16 +83,39 @@ export function InventoryHistory({ ingredientId }: { ingredientId?: number }) {
     });
     if (ingredientId !== undefined)
       params.set("ingredient_id", String(ingredientId));
-    if (view === "lots" && status) params.set("status", status);
+    else if (search.trim()) params.set("search", search.trim());
+    if (view === "lots") {
+      if (status) params.set("status", status);
+      if (received.from) params.set("received_from", received.from);
+      if (received.to) params.set("received_to", received.to);
+      if (expiry.from) params.set("expiry_from", expiry.from);
+      if (expiry.to) params.set("expiry_to", expiry.to);
+      params.set("sort", newestFirst ? "newest" : "oldest");
+    }
     if (view === "movements") {
       if (lotId !== undefined) params.set("lot_id", String(lotId));
       if (kind) params.set("kind", kind);
       if (orderLineId.trim()) params.set("order_line_id", orderLineId.trim());
+      if (receiptId.trim()) params.set("receipt_id", receiptId.trim());
       if (range.from) params.set("date_from", range.from);
       if (range.to) params.set("date_to", range.to);
     }
     return apiFetch<Page<LotRow | MovementRow>>(`/inventory/${view}?${params}`);
-  }, [ingredientId, view, lotId, status, kind, orderLineId, range, page]);
+  }, [
+    ingredientId,
+    view,
+    lotId,
+    status,
+    search,
+    received,
+    expiry,
+    newestFirst,
+    kind,
+    orderLineId,
+    receiptId,
+    range,
+    page,
+  ]);
   const resource = useResource(load);
   function changeView(next: "lots" | "movements") {
     setView(next);
@@ -109,27 +142,63 @@ export function InventoryHistory({ ingredientId }: { ingredientId?: number }) {
           Lịch sử nhập, xuất và hoàn
         </Button>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {view === "lots" ? (
-          <SelectFilter
-            label="Trạng thái lô"
-            value={status}
-            allLabel="Tất cả lô"
-            options={[
-              "Còn hạn",
-              "Sắp hết hạn",
-              "Hết hạn",
-              "Đã hết",
-              "Đã hủy",
-            ].map((value) => ({
-              value,
-              label: value,
-            }))}
+      <div className="flex flex-wrap items-end gap-2">
+        {ingredientId === undefined && (
+          <SearchFilter
+            label="Tìm nguyên liệu"
+            value={search}
             onChange={(value) => {
-              setStatus(value);
+              setSearch(value);
               setPage(1);
             }}
           />
+        )}
+        {view === "lots" ? (
+          <>
+            <SelectFilter
+              label="Trạng thái lô"
+              value={status}
+              allLabel="Tất cả lô"
+              options={[
+                "Còn hạn",
+                "Sắp hết hạn",
+                "Hết hạn",
+                "Đã hết",
+                "Đã hủy",
+              ].map((value) => ({
+                value,
+                label: value,
+              }))}
+              onChange={(value) => {
+                setStatus(value);
+                setPage(1);
+              }}
+            />
+            <div className="grid gap-1 text-xs text-subtle">
+              <span>Ngày nhập</span>
+              <DateRangeFilter
+                label="Ngày nhập"
+                from={received.from}
+                to={received.to}
+                onChange={(value) => {
+                  setReceived(value);
+                  setPage(1);
+                }}
+              />
+            </div>
+            <div className="grid gap-1 text-xs text-subtle">
+              <span>Hạn dùng</span>
+              <DateRangeFilter
+                label="Hạn dùng"
+                from={expiry.from}
+                to={expiry.to}
+                onChange={(value) => {
+                  setExpiry(value);
+                  setPage(1);
+                }}
+              />
+            </div>
+          </>
         ) : (
           <>
             <SelectFilter
@@ -155,6 +224,21 @@ export function InventoryHistory({ ingredientId }: { ingredientId?: number }) {
                   setPage(1);
                 }}
                 placeholder="Ví dụ: 42"
+              />
+            </label>
+            <label className="grid gap-1 text-xs text-subtle">
+              <span>Mã phiếu nhập</span>
+              <Input
+                aria-label="Mã phiếu nhập"
+                type="number"
+                min={1}
+                className="h-9 w-36"
+                value={receiptId}
+                onChange={(e) => {
+                  setReceiptId(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Ví dụ: 12"
               />
             </label>
             <DateRangeFilter
@@ -212,9 +296,37 @@ export function InventoryHistory({ ingredientId }: { ingredientId?: number }) {
                       "Số lượng",
                       "Chứng từ nguồn",
                     ]
-                ).map((label) => (
-                  <TableHead key={label}>{label}</TableHead>
-                ))}
+                ).map((label) =>
+                  view === "lots" && label === "Ngày nhập" ? (
+                    <TableHead
+                      key={label}
+                      aria-sort={newestFirst ? "descending" : "ascending"}
+                    >
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 hover:text-ink"
+                        onClick={() => {
+                          setNewestFirst((previous) => !previous);
+                          setPage(1);
+                        }}
+                      >
+                        Ngày nhập
+                        {newestFirst ? (
+                          <ArrowDown className="size-3.5" aria-hidden />
+                        ) : (
+                          <ArrowUp className="size-3.5" aria-hidden />
+                        )}
+                        <span className="sr-only">
+                          {newestFirst
+                            ? "(mới nhất trước, bấm để xếp cũ nhất trước)"
+                            : "(cũ nhất trước, bấm để xếp mới nhất trước)"}
+                        </span>
+                      </button>
+                    </TableHead>
+                  ) : (
+                    <TableHead key={label}>{label}</TableHead>
+                  ),
+                )}
               </TableRow>
             </TableHeader>
             <TableBody>

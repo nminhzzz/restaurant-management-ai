@@ -175,7 +175,7 @@ async def test_deleted_ingredient_excluded_from_stock_list(session):
 
 @pytest.mark.anyio
 async def test_stock_rows_warn_about_lots_near_or_past_expiry(session):
-    """FR-INV-14: the lot state follows today and the configured threshold."""
+    """FR-INV-14: a lot warns once less than 30% of its shelf life is left."""
     from datetime import timedelta
 
     from app.modules.inventory.models import IngredientLot
@@ -191,7 +191,7 @@ async def test_stock_rows_warn_about_lots_near_or_past_expiry(session):
                 ingredient_id=ing.id,
                 quantity_remaining=4,
                 status="Còn hạn",
-                received_at=business_date.now(),
+                received_at=business_date.now() - timedelta(days=9),
                 expiry_date=today + timedelta(days=1),
             ),
             IngredientLot(
