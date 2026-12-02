@@ -1,4 +1,10 @@
-import { cleanup, render, screen, fireEvent } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 
 vi.mock("@/lib/api-client", async (importOriginal) => {
@@ -94,5 +100,49 @@ describe("ReceiptList", () => {
         "/inventory/receipts?supplier_id=9&status=Hi%E1%BB%87u+l%E1%BB%B1c&date_from=2026-09-01&date_to=2026-09-25&page=1&page_size=20",
       ),
     );
+  });
+
+  it("opens a read-only detail of a receipt from its row", async () => {
+    fetchMock.mockImplementation((path: string) => {
+      if (path === "/inventory/receipts/1") {
+        return Promise.resolve({
+          MaPhieuNhap: 1,
+          MaNhaCungCap: 9,
+          NgayNhap: "2026-09-25T08:00:00",
+          TrangThai: "Hiệu lực",
+          TongTien: 50000,
+          lines: [
+            {
+              MaChiTietNhap: 3,
+              MaNguyenLieu: 4,
+              TenNguyenLieu: "Thịt bò",
+              DonViTinh: "kg",
+              SoLuong: 2,
+              DonGia: 25000,
+            },
+          ],
+        });
+      }
+      if (path.startsWith("/inventory/receipts")) {
+        return Promise.resolve({ items: receipts, total: 1 });
+      }
+      if (path.startsWith("/catalog/ingredients")) {
+        return Promise.resolve({ items: [] });
+      }
+      return Promise.resolve(suppliers);
+    });
+    render(<ReceiptList />);
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Xem chi tiết phiếu nhập #1",
+      }),
+    );
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Phiếu nhập #1",
+    });
+    expect(await within(dialog).findByText("Thịt bò (kg)")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("textbox")).not.toBeInTheDocument();
   });
 });

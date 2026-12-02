@@ -37,6 +37,7 @@ import { formatDateTime } from "@/lib/format";
 import { useAction } from "@/lib/use-action";
 import { useResource } from "@/lib/use-resource";
 
+import { ReceiptDetailDialog } from "./receipt-detail-dialog";
 import { ReceiptEditDialog } from "./receipt-edit-dialog";
 import { ReceiptForm } from "./receipt-form";
 import type { IngredientOption, Receipt, SupplierOption } from "./types";
@@ -99,6 +100,7 @@ export function ReceiptList({
   const [open, setOpen] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<number | null>(null);
   const [editTarget, setEditTarget] = useState<number | null>(null);
+  const [viewTarget, setViewTarget] = useState<number | null>(null);
   const cancelAction = useAction();
 
   function openCreate() {
@@ -223,24 +225,34 @@ export function ReceiptList({
                     <StatusBadge status={r.TrangThai} />
                   </TableCell>
                   <TableCell className="text-right">
-                    {r.TrangThai === "Hiệu lực" ? (
-                      <div className="flex justify-end gap-2">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => setEditTarget(r.MaPhieuNhap)}
-                        >
-                          Sửa phiếu
-                        </Button>
-                        <Button
-                          variant="outlineDanger"
-                          size="sm"
-                          onClick={() => setCancelTarget(r.MaPhieuNhap)}
-                        >
-                          Hủy phiếu
-                        </Button>
-                      </div>
-                    ) : null}
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Xem chi tiết phiếu nhập #${r.MaPhieuNhap}`}
+                        onClick={() => setViewTarget(r.MaPhieuNhap)}
+                      >
+                        Xem chi tiết
+                      </Button>
+                      {r.TrangThai === "Hiệu lực" ? (
+                        <>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setEditTarget(r.MaPhieuNhap)}
+                          >
+                            Sửa phiếu
+                          </Button>
+                          <Button
+                            variant="outlineDanger"
+                            size="sm"
+                            onClick={() => setCancelTarget(r.MaPhieuNhap)}
+                          >
+                            Hủy phiếu
+                          </Button>
+                        </>
+                      ) : null}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
@@ -304,6 +316,13 @@ export function ReceiptList({
           )}
         </DialogContent>
       </Dialog>
+
+      {viewTarget !== null && (
+        <ReceiptDetailDialog
+          receiptId={viewTarget}
+          onClose={() => setViewTarget(null)}
+        />
+      )}
 
       {editTarget !== null && (
         <ReceiptEditDialog
