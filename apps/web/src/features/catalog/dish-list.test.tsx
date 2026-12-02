@@ -1,4 +1,10 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("@/lib/api-client", async (importOriginal) => {
@@ -73,6 +79,9 @@ describe("catalog screens", () => {
       if (path.startsWith("/catalog/groups")) {
         return Promise.resolve([{ MaNhomMon: 5, TenNhom: "Món chính" }]);
       }
+      if (path.startsWith("/catalog/ingredients")) {
+        return Promise.resolve({ items: [] });
+      }
       return Promise.resolve({});
     });
     render(<DishList />);
@@ -98,6 +107,95 @@ describe("catalog screens", () => {
         }),
       ),
     );
+  });
+
+  function stubCreateFlow() {
+    mockFetch.mockImplementation((path: string, init?: { method?: string }) => {
+      if (path === COSTS) return Promise.resolve({ items: [] });
+      if (path === "/catalog/dishes" && init?.method === "POST") {
+        return Promise.resolve({ MaMon: 9, TenMon: "Bún cá" });
+      }
+      if (path.startsWith("/catalog/dishes/9/recipes/apply-now")) {
+        return Promise.resolve({});
+      }
+      if (path.startsWith("/catalog/dishes")) {
+        return Promise.resolve({
+          items: [{ MaMon: 1, TenMon: "Phở bò", TrangThai: "Hoạt động" }],
+        });
+      }
+      if (path.startsWith("/catalog/groups")) {
+        return Promise.resolve([{ MaNhomMon: 5, TenNhom: "Món chính" }]);
+      }
+      if (path.startsWith("/catalog/ingredients")) {
+        return Promise.resolve({
+          items: [
+            { MaNguyenLieu: 3, TenNguyenLieu: "Cá lóc", DonViTinh: "kg" },
+          ],
+        });
+      }
+      return Promise.resolve({});
+    });
+  }
+
+  async function createBunCa() {
+    render(<DishList />);
+    fireEvent.click(await screen.findByRole("button", { name: "Thêm món" }));
+    fireEvent.change(screen.getByLabelText("Tên món"), {
+      target: { value: "Bún cá" },
+    });
+    fireEvent.change(screen.getByLabelText("Nhóm món"), {
+      target: { value: "5" },
+    });
+    fireEvent.change(screen.getByLabelText("Giá bán"), {
+      target: { value: "40000" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Lưu" }));
+    return screen.findByRole("dialog", { name: "Công thức món Bún cá" });
+  }
+
+  it("moves straight on to the new dish's recipe and applies it", async () => {
+    stubCreateFlow();
+    const step2 = await createBunCa();
+
+    fireEvent.change(await within(step2).findByLabelText("Nguyên liệu"), {
+      target: { value: "3" },
+    });
+    fireEvent.change(within(step2).getByLabelText("Số lượng"), {
+      target: { value: "0.15" },
+    });
+    fireEvent.click(
+      within(step2).getByRole("button", { name: "Áp dụng ngay" }),
+    );
+
+    await waitFor(() =>
+      expect(mockFetch).toHaveBeenCalledWith(
+        "/catalog/dishes/9/recipes/apply-now",
+        {
+          method: "POST",
+          body: { items: [{ MaNguyenLieu: 3, SoLuong: 0.15 }] },
+        },
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Công thức món Bún cá" }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it("can leave the recipe for later and then opens an empty form again", async () => {
+    stubCreateFlow();
+    const step2 = await createBunCa();
+
+    fireEvent.click(within(step2).getByRole("button", { name: "Để sau" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Thêm món" }));
+
+    expect(screen.getByLabelText("Tên món")).toHaveValue("");
+    expect(screen.getByLabelText("Nhóm món")).toHaveValue("");
+    expect(screen.getByLabelText("Giá bán")).toHaveValue(null);
   });
 
   it("requires confirmation before deleting a dish", async () => {
@@ -136,6 +234,9 @@ describe("catalog screens", () => {
       }
       if (path.startsWith("/catalog/groups")) {
         return Promise.resolve([{ MaNhomMon: 5, TenNhom: "Món chính" }]);
+      }
+      if (path.startsWith("/catalog/ingredients")) {
+        return Promise.resolve({ items: [] });
       }
       return Promise.resolve({});
     });

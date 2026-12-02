@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -40,6 +41,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { DishDetail } from "@/features/catalog/dish-detail";
+import { NewDishRecipeDialog } from "@/features/catalog/new-dish-recipe-dialog";
 import type { Dish, DishCost, Group } from "@/features/catalog/types";
 import { useCanWrite } from "@/features/catalog/use-role";
 import { apiFetch } from "@/lib/api-client";
@@ -155,6 +157,7 @@ function DishFormDialog({
   groups,
   initial,
   title,
+  description,
   showPrice,
   pending,
   onSubmit,
@@ -164,23 +167,28 @@ function DishFormDialog({
   groups: Group[];
   initial: DishFormValues;
   title: string;
+  description?: string;
   showPrice: boolean;
   pending: boolean;
   onSubmit: (values: DishFormValues) => void;
 }) {
   const [values, setValues] = useState(initial);
+  // The parent opens this dialog by flipping `open`, which never calls onOpenChange, so the
+  // form is reset here on every opening; otherwise the last submission stays filled in.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setValues(initial);
+  }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) setValues(initial);
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
+          {description ? (
+            <DialogDescription>{description}</DialogDescription>
+          ) : null}
         </DialogHeader>
         <div className="space-y-4">
           <FormField id="dish-name" label="Tên món">
@@ -304,6 +312,10 @@ export function DishList() {
   const [editDish, setEditDish] = useState<Dish | null>(null);
   const [deleteDish, setDeleteDish] = useState<Dish | null>(null);
   const [detailDish, setDetailDish] = useState<Dish | null>(null);
+  const [recipeFor, setRecipeFor] = useState<{
+    MaMon: number;
+    TenMon: string;
+  } | null>(null);
   const create = useAction();
   const edit = useAction();
   const del = useAction();
@@ -341,7 +353,7 @@ export function DishList() {
 
   function handleCreate(values: DishFormValues) {
     void create.run(async () => {
-      await apiFetch("/catalog/dishes", {
+      const created = await apiFetch<Dish>("/catalog/dishes", {
         method: "POST",
         body: {
           TenMon: values.TenMon.trim(),
@@ -352,6 +364,8 @@ export function DishList() {
       });
       setCreateOpen(false);
       catalog.reload();
+      // Step 2: a dish without a recipe cannot be sold, so its recipe follows at once.
+      setRecipeFor({ MaMon: created.MaMon, TenMon: created.TenMon });
     }, "Đã thêm món.");
   }
 
@@ -563,6 +577,7 @@ export function DishList() {
         groups={groups}
         initial={EMPTY_FORM}
         title="Thêm món"
+        description="Bước 1/2: thông tin món. Lưu xong sẽ chuyển sang nhập công thức."
         showPrice
         pending={create.pending}
         onSubmit={handleCreate}
@@ -597,6 +612,16 @@ export function DishList() {
         pending={del.pending}
         onConfirm={() => deleteDish && handleDelete(deleteDish)}
       />
+
+      {recipeFor && (
+        <NewDishRecipeDialog
+          dish={recipeFor}
+          onClose={() => {
+            setRecipeFor(null);
+            reloadAll();
+          }}
+        />
+      )}
 
       {detailDish && (
         <DishDetail

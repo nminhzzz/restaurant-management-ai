@@ -50,7 +50,7 @@ const HISTORY_LIMIT = 3;
 
 type DishVersions = { prices: PriceVersion[]; recipes: RecipeVersion[] };
 
-const loadIngredients = () =>
+export const loadIngredients = () =>
   apiFetch<{ items: Ingredient[] } | Ingredient[]>(
     "/catalog/ingredients?size=200",
   ).then((r) => (Array.isArray(r) ? r : r.items));

@@ -46,6 +46,7 @@ export function RecipeEditor({
   pendingRecipe,
   history,
   onChanged,
+  initiallyEditing = false,
 }: {
   dishId: number;
   ingredients: Ingredient[];
@@ -54,8 +55,10 @@ export function RecipeEditor({
   pendingRecipe: RecipeVersion | null;
   history: RecipeVersion[];
   onChanged: () => void;
+  /** Opens straight on the ingredient lines, as the second step of creating a dish. */
+  initiallyEditing?: boolean;
 }) {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(initiallyEditing);
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
   const [date, setDate] = useState("");
   const [cancelOpen, setCancelOpen] = useState(false);
