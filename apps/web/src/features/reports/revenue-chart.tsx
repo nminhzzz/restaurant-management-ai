@@ -9,7 +9,6 @@ import {
   LoadingState,
   StatCard,
 } from "@/components/page-states";
-import { Badge } from "@/components/ui/badge";
 import { Bars } from "@/features/reports/chart";
 import { PeriodPicker, todayIso } from "@/features/reports/period-picker";
 import { ReportTable } from "@/features/reports/report-table";
@@ -112,7 +111,6 @@ export function RevenueChart() {
     );
 
   const data = revenue.data;
-  const provisional = Number(data.provisional);
   const average = data.SoDon > 0 ? Number(data.total) / data.SoDon : 0;
   const chartItems = data.items.map((item) => ({
     key: item.key ?? "",
@@ -133,20 +131,9 @@ export function RevenueChart() {
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Doanh thu"
-          value={formatVnd(data.total)}
-          badge={
-            provisional > 0 ? (
-              <Badge tone="warning">Chưa chốt</Badge>
-            ) : undefined
-          }
-          hint={
-            provisional > 0
-              ? `Trong đó ${formatVnd(provisional)} là số tạm tính, đang chờ đối soát.`
-              : "Đã đối soát đầy đủ"
-          }
-        />
+        {/* Revenue counts paid invoices only; the QR money still awaiting confirmation is
+            not shown here on request (2026-12-02), as the card never included it. */}
+        <StatCard label="Doanh thu" value={formatVnd(data.total)} />
         <StatCard label="Số đơn" value={formatNumber(data.SoDon ?? 0)} />
         <StatCard
           label="Trung bình mỗi đơn"

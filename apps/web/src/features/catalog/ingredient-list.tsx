@@ -72,15 +72,16 @@ function IngredientFormDialog({
   onSubmit: (values: FormValues) => void;
 }) {
   const [values, setValues] = useState(initial);
+  // The parent opens this dialog by flipping `open`, which never calls onOpenChange, so the
+  // form is reset here on every opening; otherwise the last submission stays filled in.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setValues(initial);
+  }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) setValues(initial);
-        onOpenChange(next);
-      }}
-    >
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
