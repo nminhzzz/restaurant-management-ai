@@ -39,13 +39,17 @@ describe("RevenueChart", () => {
     expect(dishes).toContain(`anchor=${anchor}`);
   });
 
-  // FR-REP-02 and FR-REP-05b: a provisional figure must be labelled in words, not only coloured.
-  it("labels provisional figures so the manager knows they are not final", async () => {
-    stubFetch({ ...revenueResponse, provisional: "500000" });
+  // Revenue never includes QR money awaiting confirmation, so that amount is not shown at all.
+  it("shows revenue without the amount still awaiting payment confirmation", async () => {
+    stubFetch({ ...revenueResponse, provisional: "345678" });
 
     render(<RevenueChart />);
 
-    expect(await screen.findByText(/tạm tính/)).toBeInTheDocument();
+    expect(await screen.findByText("1.000.000 ₫")).toBeInTheDocument();
+    expect(
+      screen.queryByText(/tạm tính|đối soát|Chưa chốt/),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/345\.678/)).not.toBeInTheDocument();
   });
 
   // FR-REP-01: revenue must also break down by order type, not only by date/table/method.
